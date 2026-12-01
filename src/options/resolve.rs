@@ -7,7 +7,7 @@ use super::format::OutputFormat;
 use super::guards::{normalize, validate_input, validate_paths};
 use super::language::Language;
 use super::settings::{Request, Settings};
-use super::{normalize_candidate, normalize_excludes, normalize_favicon};
+use super::{normalize_candidate, normalize_docs, normalize_excludes, normalize_favicon};
 use crate::error::{Error, Result};
 
 /// Directory appended to the input directory when `--out` is omitted.
@@ -15,6 +15,9 @@ pub const DEFAULT_OUT_DIR: &str = "dist";
 
 /// Fallback site title when the input path has no usable file name.
 pub const FALLBACK_TITLE: &str = "wikicc";
+
+/// Link levels `export` follows beyond the named documents.
+pub const DEFAULT_EXPORT_DEPTH: u32 = 1;
 
 /// Fully resolved options for one build.
 ///
@@ -58,6 +61,13 @@ pub struct Options {
     /// it; `None` means no source named one and the reader renders its
     /// English copy.
     pub language: Option<Language>,
+    /// The `export` document paths, normalized (trimmed, `\` read as `/`, a
+    /// leading `./` and a trailing `/` dropped) and deduplicated; empty when
+    /// the build exports the whole site.
+    pub export: Vec<String>,
+    /// Link levels `export` follows beyond the named documents; 1 exports
+    /// the named documents and their assets only.
+    pub export_depth: u32,
 }
 
 impl Options {
@@ -129,6 +139,23 @@ impl Options {
 
         let language = cli.language.or(env.language).or(file.language);
 
+        let export = cli
+            .export
+            .clone()
+            .or_else(|| env.export.clone())
+            .or_else(|| file.export.clone())
+            .unwrap_or_default();
+        let export_depth = cli
+            .export_depth
+            .or(env.export_depth)
+            .or(file.export_depth)
+            .unwrap_or(DEFAULT_EXPORT_DEPTH);
+        if export_depth == 0 {
+            return Err(Error::InvalidInput(
+                "'export-depth' must be at least 1".to_string(),
+            ));
+        }
+
         Ok(Self {
             input: input.clone(),
             out: cli
@@ -157,6 +184,8 @@ impl Options {
             password,
             jobs,
             language,
+            export: normalize_docs(&export)?,
+            export_depth,
         })
     }
 
@@ -465,6 +494,53 @@ mod tests {
                 .contains("is not a directory path inside the input folder"),
             "unexpected message: {file_error}"
         );
+    }
+
+    #[test]
+    fn export_entries_are_normalized_and_deduplicated() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let settings = Settings {
+            export: Some(vec![
+                " guide\\intro.md ".to_string(),
+                "./guide/intro.md".to_string(),
+            ]),
+            export_depth: Some(2),
+            ..Settings::default()
+        };
+
+        let options = resolve_cli(dir.path(), settings).expect("valid settings");
+
+        assert_eq!(options.export, ["guide/intro.md"]);
+        assert_eq!(options.export_depth, 2);
+    }
+
+    #[test]
+    fn export_defaults_to_the_whole_site_at_depth_one() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let options = resolve_cli(dir.path(), Settings::default()).expect("valid settings");
+
+        assert!(options.export.is_empty());
+        assert_eq!(options.export_depth, DEFAULT_EXPORT_DEPTH);
+    }
+
+    #[test]
+    fn a_zero_export_depth_is_a_hard_error_whatever_the_source() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let cli = Settings {
+            export: Some(vec!["intro.md".to_string()]),
+            export_depth: Some(0),
+            ..Settings::default()
+        };
+        let file = Settings {
+            export_depth: Some(0),
+            ..Settings::default()
+        };
+
+        let cli_error = resolve_cli(dir.path(), cli).expect_err("zero depth cannot export");
+        let file_error = resolve_file(dir.path(), file).expect_err("zero depth cannot export");
+
+        assert_eq!(cli_error.to_string(), "'export-depth' must be at least 1");
+        assert_eq!(file_error.to_string(), "'export-depth' must be at least 1");
     }
 
     #[test]

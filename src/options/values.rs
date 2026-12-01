@@ -76,3 +76,37 @@ pub(crate) fn normalize_favicon(raw: &str) -> Result<String> {
 
     Ok(candidate.to_string())
 }
+
+/// Normalize the `export` entries of any source.
+///
+/// Each entry becomes a `/`-separated document path relative to the input
+/// folder: trimmed, `\` read as `/`, a leading `./` and a trailing `/`
+/// dropped. An entry that normalizes to nothing, or that carries an empty,
+/// `.` or `..` component, is a hard error — a selection that escapes the
+/// input folder cannot name a document, and a broken instruction must not
+/// look like it worked. Duplicates keep their first occurrence, so the
+/// order the author wrote is the order that counts.
+pub(crate) fn normalize_docs(entries: &[String]) -> Result<Vec<String>> {
+    let mut docs: Vec<String> = Vec::new();
+    for raw in entries {
+        let candidate = normalize_candidate(raw);
+        let candidate = candidate.trim_end_matches('/');
+        if candidate.is_empty() {
+            return Err(Error::InvalidInput(
+                "'export' entries must be non-empty document paths".to_string(),
+            ));
+        }
+        if candidate
+            .split('/')
+            .any(|component| component.is_empty() || component == "." || component == "..")
+        {
+            return Err(Error::InvalidInput(format!(
+                "'export' entry '{candidate}' is not a document path inside the input folder"
+            )));
+        }
+        if !docs.iter().any(|known| known == candidate) {
+            docs.push(candidate.to_string());
+        }
+    }
+    Ok(docs)
+}

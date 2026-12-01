@@ -2717,6 +2717,103 @@ fn a_sealed_page_carries_the_preview_unlock_machinery() {
 }
 
 #[test]
+fn selective_export_writes_only_the_named_documents() {
+    let input = fixture_root();
+    let out = tempfile::tempdir().expect("temp dir");
+    let output = build_with(&input, out.path(), &["--export", "README.md"]);
+    let stderr = stderr_of(&output);
+
+    assert!(output.status.success(), "{stderr}");
+    assert!(
+        stdout_of(&output).starts_with("compiled 1 document, 2 assets -> "),
+        "the summary counts the shrunk site: {output:?}"
+    );
+
+    let artifact = std::fs::read_to_string(out.path().join(HTML_FILE_NAME)).expect("read artifact");
+    let payload = payload_of(&artifact);
+    assert!(
+        payload.contains(r#""id":"README.md""#),
+        "the named document is in the payload: {payload}"
+    );
+    assert!(
+        !payload.contains(r#""id":"guide/intro.md""#)
+            && !payload.contains(r#""id":"guide/setup.md""#),
+        "the linked documents stay out of the payload: {payload}"
+    );
+}
+
+#[test]
+fn the_export_depth_pulls_in_the_linked_documents() {
+    let input = fixture_root();
+    let out = tempfile::tempdir().expect("temp dir");
+    let output = build_with(
+        &input,
+        out.path(),
+        &["--export", "README.md", "--export-depth", "3"],
+    );
+    let stderr = stderr_of(&output);
+
+    assert!(output.status.success(), "{stderr}");
+    assert!(
+        stdout_of(&output).starts_with("compiled 3 documents, 2 assets -> "),
+        "two link levels pull in intro and setup: {output:?}"
+    );
+
+    let artifact = std::fs::read_to_string(out.path().join(HTML_FILE_NAME)).expect("read artifact");
+    let payload = payload_of(&artifact);
+    for id in ["README.md", "guide/intro.md", "guide/setup.md"] {
+        assert!(
+            payload.contains(&format!(r#""id":"{id}""#)),
+            "depth 2 keeps {id}: {payload}"
+        );
+    }
+}
+
+#[test]
+fn an_unknown_export_entry_fails_with_exit_code_1() {
+    let input = fixture_root();
+    let out = tempfile::tempdir().expect("temp dir");
+    let output = build_with(&input, out.path(), &["--export", "gone.md"]);
+
+    assert_eq!(output.status.code(), Some(1), "an unmatched entry fails");
+    assert!(
+        stderr_of(&output).contains("'export' entry 'gone.md' does not match any document"),
+        "{}",
+        stderr_of(&output)
+    );
+    assert_eq!(stdout_of(&output), "", "a failed build prints no summary");
+    assert!(
+        !out.path().join(HTML_FILE_NAME).exists(),
+        "a failed build writes nothing"
+    );
+}
+
+#[test]
+fn the_exported_pages_artifact_carries_only_the_selection() {
+    let input = fixture_root();
+    let out = tempfile::tempdir().expect("temp dir");
+    let output = build_with(
+        &input,
+        out.path(),
+        &["--format", "pages", "--export", "guide/setup.md"],
+    );
+    let stderr = stderr_of(&output);
+
+    assert!(output.status.success(), "{stderr}");
+    let files = tree(out.path());
+    let chunks: Vec<_> = files
+        .iter()
+        .filter(|(name, _)| name.starts_with(&format!("{PAGES_DIR_NAME}/")))
+        .collect();
+    assert_eq!(chunks.len(), 1, "one chunk for the one selected document");
+    assert!(
+        chunks[0].0.contains("setup.md.json"),
+        "the chunk is the selected document's: {}",
+        chunks[0].0
+    );
+}
+
+#[test]
 fn a_clean_build_prints_no_note() {
     for format in OutputFormat::ALL {
         let out = tempfile::tempdir().expect("temp dir");

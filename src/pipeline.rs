@@ -13,11 +13,13 @@
 //! 4. scan the input directory, pruning the directories the `exclude`
 //!    entries name,
 //! 5. assemble the payload and resolve links and assets,
-//! 6. report every diagnostic on stderr (scan, then config, then build),
-//! 7. apply the `--strict` gate,
-//! 8. summarise the warnings,
-//! 9. render the page and write the artifact,
-//! 10. print the summary line (unless `--quiet`).
+//! 6. shrink the assembled build to the `export` selection, when one was
+//!    named,
+//! 7. report every diagnostic on stderr (scan, then config, then build),
+//! 8. apply the `--strict` gate,
+//! 9. summarise the warnings,
+//! 10. render the page and write the artifact,
+//! 11. print the summary line (unless `--quiet`).
 //!
 //! The per-document work of the assembly (step 5) and of the encryption pass
 //! that follows it runs in parallel over a worker pool sized by the `jobs`
@@ -48,6 +50,7 @@ use crate::favicon;
 use crate::options::{self, Options, OutputFormat, Request};
 use crate::render::{RenderedOutput, render_pages, render_site};
 use crate::scan::{self, Severity};
+use crate::selective;
 use crate::site::{self, Stats};
 use crate::writers::{self, WriteReport};
 
@@ -175,6 +178,21 @@ pub fn run(request: &Request, out: &mut dyn Write, err: &mut dyn Write) -> Resul
     // (deduplicated by content); the rendered head addresses it by the
     // placeholder the registration returns.
     let favicon_href = build.register_favicon(&favicon.name, &favicon.bytes);
+
+    // Selective export shrinks the fully assembled build to the documents
+    // the author named, before anything is reported or written: an entry
+    // that matches no document is a hard error that leaves no output
+    // behind, and the sealing pass that follows works on the surviving
+    // subset only, so pruned documents never seal and their assets never
+    // reach the artifact.
+    if !options.export.is_empty() {
+        selective::apply(
+            &mut build,
+            &options.export,
+            options.export_depth,
+            &favicon_href,
+        )?;
+    }
 
     // Documents whose front matter declares encryption are sealed here, after
     // assembly and before anything is reported or written: a missing password
@@ -1102,6 +1120,162 @@ mod tests {
             stderr.contains("note: excluded 1 directory"),
             "only the command line list is pruned: {stderr}"
         );
+    }
+
+    /// A fixture of three linked documents, each with its own image:
+    /// `intro.md` links `second.md`, which links `third.md`.
+    fn linked_fixture() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().expect("temp dir");
+        std::fs::create_dir(dir.path().join("img")).expect("create asset directory");
+        for (name, bytes) in [
+            ("img/one.svg", b"<svg>one</svg>" as &[u8]),
+            ("img/two.svg", b"<svg>two</svg>"),
+            ("img/three.svg", b"<svg>three</svg>"),
+        ] {
+            std::fs::write(dir.path().join(name), bytes).expect("write asset");
+        }
+        std::fs::write(
+            dir.path().join("intro.md"),
+            "# Intro\n\n![one](img/one.svg)\n\n[next](second.md)\n",
+        )
+        .expect("write intro");
+        std::fs::write(
+            dir.path().join("second.md"),
+            "# Second\n\n![two](img/two.svg)\n\n[next](third.md)\n",
+        )
+        .expect("write second");
+        std::fs::write(
+            dir.path().join("third.md"),
+            "# Third\n\n![three](img/three.svg)\n",
+        )
+        .expect("write third");
+        dir
+    }
+
+    #[test]
+    fn selective_export_keeps_the_named_documents_and_their_assets_only() {
+        let dir = linked_fixture();
+        let out = dir.path().join("dist");
+        let mut export_request = request(dir.path(), &out, OutputFormat::SingleHtml);
+        export_request.settings.export = Some(vec!["intro.md".to_string()]);
+
+        let (outcome, stdout, stderr) = execute(&export_request);
+        let outcome = outcome.expect("the selective build succeeds");
+
+        assert_eq!(outcome.stats.documents, 1);
+        assert_eq!(outcome.stats.assets, 2, "intro.md's image plus the favicon");
+        assert!(
+            stdout.starts_with("compiled 1 document, 2 assets -> "),
+            "{stdout}"
+        );
+        assert!(
+            !stderr.contains("warning"),
+            "the selection carries no broken link: {stderr}"
+        );
+        let payload = payload_value(
+            &std::fs::read_to_string(out.join(writers::HTML_FILE_NAME)).expect("read artifact"),
+        );
+        let ids: Vec<&str> = payload["docs"]
+            .as_array()
+            .expect("docs")
+            .iter()
+            .map(|doc| doc["id"].as_str().expect("id"))
+            .collect();
+        assert_eq!(ids, ["intro.md"], "the linked documents stay out");
+        assert!(
+            !payload.to_string().contains("Second"),
+            "the unselected document leaves no trace: {payload}"
+        );
+        assert!(
+            payload
+                .get("edges")
+                .map(|edges| edges.as_array().expect("edges").is_empty())
+                == Some(true),
+            "the edge to second.md leaves with the pruned target"
+        );
+    }
+
+    #[test]
+    fn the_export_depth_pulls_in_the_linked_documents() {
+        let dir = linked_fixture();
+        let out = dir.path().join("dist");
+        let mut export_request = request(dir.path(), &out, OutputFormat::SingleHtml);
+        export_request.settings.export = Some(vec!["intro".to_string()]);
+        export_request.settings.export_depth = Some(2);
+
+        let (outcome, _, _) = execute(&export_request);
+        let outcome = outcome.expect("the selective build succeeds");
+
+        assert_eq!(outcome.stats.documents, 2, "intro.md plus its direct links");
+        assert_eq!(outcome.stats.assets, 3, "both images plus the favicon");
+        let payload = payload_value(
+            &std::fs::read_to_string(out.join(writers::HTML_FILE_NAME)).expect("read artifact"),
+        );
+        let ids: Vec<&str> = payload["docs"]
+            .as_array()
+            .expect("docs")
+            .iter()
+            .map(|doc| doc["id"].as_str().expect("id"))
+            .collect();
+        assert_eq!(ids, ["intro.md", "second.md"], "third.md stays out");
+    }
+
+    #[test]
+    fn an_unknown_export_entry_fails_before_writing_anything() {
+        let dir = linked_fixture();
+        let out = dir.path().join("dist");
+        let mut export_request = request(dir.path(), &out, OutputFormat::SingleHtml);
+        export_request.settings.export = Some(vec!["gone.md".to_string()]);
+
+        let (outcome, stdout, _) = execute(&export_request);
+
+        let error = outcome.expect_err("an unmatched export entry is a hard error");
+        assert!(
+            error
+                .to_string()
+                .contains("'export' entry 'gone.md' does not match any document"),
+            "unexpected message: {error}"
+        );
+        assert!(!out.exists(), "a refused build writes nothing");
+        assert_eq!(stdout, "", "a failed build prints no summary");
+    }
+
+    #[test]
+    fn selective_export_coexists_with_sealing() {
+        let dir = linked_fixture();
+        let path = dir.path().join("intro.md");
+        let text = std::fs::read_to_string(&path).expect("read doc");
+        std::fs::write(&path, format!("---\nencrypt: true\n---\n\n{text}"))
+            .expect("declare encryption");
+        let out = dir.path().join("dist");
+        let mut export_request = request(dir.path(), &out, OutputFormat::SingleHtml);
+        export_request.settings.export = Some(vec!["intro.md".to_string()]);
+        export_request.settings.password = Some(SEAL_PASSWORD.to_string());
+
+        let (outcome, _, stderr) = execute(&export_request);
+        let outcome = outcome.expect("the selective seal succeeds");
+        assert_eq!(outcome.stats.documents, 1);
+        assert!(!stderr.contains("warning"), "{stderr}");
+
+        let payload = payload_value(
+            &std::fs::read_to_string(out.join(writers::HTML_FILE_NAME)).expect("read artifact"),
+        );
+        let doc = payload["docs"]
+            .as_array()
+            .expect("docs")
+            .iter()
+            .find(|doc| doc["id"] == "intro.md")
+            .expect("the selected document is in the payload");
+        assert!(doc.get("enc").is_some(), "the selected document is sealed");
+
+        // The pruned documents stay out entirely, sealed or not.
+        let ids: Vec<&str> = payload["docs"]
+            .as_array()
+            .expect("docs")
+            .iter()
+            .map(|doc| doc["id"].as_str().expect("id"))
+            .collect();
+        assert_eq!(ids, ["intro.md"]);
     }
 
     #[test]

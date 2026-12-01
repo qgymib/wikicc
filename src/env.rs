@@ -37,6 +37,14 @@
 //! - `WIKICC_LANGUAGE`: the language the reader's interface copy is
 //!   rendered in, spelled like the `--language` flag: `en` or `zh`, letter
 //!   case ignored.
+//! - `WIKICC_EXPORT`: the documents exported instead of the whole site,
+//!   separated by commas, spelled like a comma-joined `--export` list. The
+//!   variable replaces the configured list entirely, exactly as the flag
+//!   does.
+//! - `WIKICC_EXPORT-DEPTH`: the link levels `--export` follows beyond the
+//!   named documents, spelled like the `--export-depth` flag: a positive
+//!   integer. Unset, the selection exports the named documents and their
+//!   assets only.
 //!
 //! The reading rules follow the variable's role as an export in someone
 //! else's environment:
@@ -63,7 +71,8 @@
 use crate::error::Result;
 use crate::options::Settings;
 use crate::options::spec::{
-    EXCLUDE, FAVICON, FORMAT, HOME, JOBS, LANGUAGE, OUT, PASSWORD, STRICT, SettingSpec, TITLE,
+    EXCLUDE, EXPORT, EXPORT_DEPTH, FAVICON, FORMAT, HOME, JOBS, LANGUAGE, OUT, PASSWORD, STRICT,
+    SettingSpec, TITLE,
 };
 
 /// Prefix of the environment variables this module reads.
@@ -101,6 +110,12 @@ pub const JOBS_VAR: &str = JOBS.var;
 
 /// Environment variable naming the reader interface language.
 pub const LANGUAGE_VAR: &str = LANGUAGE.var;
+
+/// Environment variable naming the comma-separated export document list.
+pub const EXPORT_VAR: &str = EXPORT.var;
+
+/// Environment variable naming the export link-follow depth.
+pub const EXPORT_DEPTH_VAR: &str = EXPORT_DEPTH.var;
 
 /// Read the `WIKICC_*` settings from the process environment.
 ///
@@ -176,6 +191,8 @@ mod tests {
             (PASSWORD_VAR, "global secret"),
             (JOBS_VAR, "4"),
             (LANGUAGE_VAR, "zh"),
+            (EXPORT_VAR, "guide/intro.md,guide/next.md"),
+            (EXPORT_DEPTH_VAR, "2"),
         ])
         .expect("the variables parse");
 
@@ -192,6 +209,14 @@ mod tests {
         assert_eq!(settings.password.as_deref(), Some("global secret"));
         assert_eq!(settings.jobs, Some(4));
         assert_eq!(settings.language, Some(Language::Zh));
+        assert_eq!(
+            settings.export,
+            Some(vec![
+                "guide/intro.md".to_string(),
+                "guide/next.md".to_string()
+            ])
+        );
+        assert_eq!(settings.export_depth, Some(2));
     }
 
     #[test]

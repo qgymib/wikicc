@@ -119,6 +119,10 @@ mod tests {
             "global secret",
             "--jobs",
             "4",
+            "--export",
+            "guide/intro.md",
+            "--export-depth",
+            "2",
             "--force",
             "--quiet",
         ]);
@@ -133,8 +137,33 @@ mod tests {
         assert_eq!(cli.settings.favicon.as_deref(), Some("assets/icon.png"));
         assert_eq!(cli.settings.password.as_deref(), Some("global secret"));
         assert_eq!(cli.settings.jobs, Some(4));
+        assert_eq!(
+            cli.settings.export,
+            Some(vec!["guide/intro.md".to_string()])
+        );
+        assert_eq!(cli.settings.export_depth, Some(2));
         assert!(cli.force);
         assert!(cli.quiet);
+    }
+
+    #[test]
+    fn exports_are_repeatable() {
+        let cli = parse(&[
+            "wikicc",
+            "docs",
+            "--export",
+            "guide/intro.md",
+            "--export",
+            "guide/next.md",
+        ]);
+
+        assert_eq!(
+            cli.settings.export,
+            Some(vec![
+                "guide/intro.md".to_string(),
+                "guide/next.md".to_string()
+            ])
+        );
     }
 
     #[test]
@@ -263,6 +292,8 @@ mod tests {
             "--exclude",
             "--favicon",
             "--password",
+            "--export",
+            "--export-depth",
             "--force",
             "--quiet",
             "--init-config",

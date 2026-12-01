@@ -18,6 +18,8 @@ pub use format::OutputFormat;
 pub(crate) use guards::path_components;
 pub use guards::{normalize, validate_input, validate_paths};
 pub use language::Language;
-pub use resolve::{DEFAULT_OUT_DIR, FALLBACK_TITLE, Options};
+pub use resolve::{DEFAULT_EXPORT_DEPTH, DEFAULT_OUT_DIR, FALLBACK_TITLE, Options};
 pub use settings::{Request, Settings};
-pub(crate) use values::{normalize_candidate, normalize_excludes, normalize_favicon};
+pub(crate) use values::{
+    normalize_candidate, normalize_docs, normalize_excludes, normalize_favicon,
+};

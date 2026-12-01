@@ -73,6 +73,14 @@ pub struct Settings {
     /// overrides `.wikicc.json` [default: en]
     #[arg(long, value_name = "LANG", value_parser = Language::from_str)]
     pub language: Option<Language>,
+
+    /// Documents to export instead of the whole site; repeatable, overrides `.wikicc.json`
+    #[arg(long, value_name = "DOC")]
+    pub export: Option<Vec<String>>,
+
+    /// Link levels `--export` follows beyond the named documents [default: 1]
+    #[arg(long, value_name = "N")]
+    pub export_depth: Option<u32>,
 }
 
 /// The raw build intent: what the command line said, before any default.

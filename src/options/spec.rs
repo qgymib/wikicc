@@ -25,6 +25,7 @@ use serde_json::Value;
 
 use super::format::OutputFormat;
 use super::language::Language;
+use super::normalize_docs;
 use super::normalize_excludes;
 use super::settings::Settings;
 use crate::error::{Error, Result};
@@ -46,6 +47,8 @@ pub(crate) enum Field {
     Password,
     Jobs,
     Language,
+    Export,
+    ExportDepth,
 }
 
 impl Field {
@@ -63,6 +66,8 @@ impl Field {
             Field::Password => "password",
             Field::Jobs => "jobs",
             Field::Language => "language",
+            Field::Export => "export",
+            Field::ExportDepth => "export-depth",
         }
     }
 
@@ -78,7 +83,9 @@ impl Field {
             | Field::Strict
             | Field::Exclude
             | Field::Jobs
-            | Field::Language => {
+            | Field::Language
+            | Field::Export
+            | Field::ExportDepth => {
                 unreachable!("'{}' does not carry a text value", self.name())
             }
         }
@@ -96,7 +103,9 @@ impl Field {
             | Field::Favicon
             | Field::Password
             | Field::Jobs
-            | Field::Language => {
+            | Field::Language
+            | Field::Export
+            | Field::ExportDepth => {
                 unreachable!("'{}' does not carry a path value", self.name())
             }
         }
@@ -114,7 +123,9 @@ impl Field {
             | Field::Favicon
             | Field::Password
             | Field::Jobs
-            | Field::Language => {
+            | Field::Language
+            | Field::Export
+            | Field::ExportDepth => {
                 unreachable!("'{}' does not carry a boolean value", self.name())
             }
         }
@@ -132,7 +143,9 @@ impl Field {
             | Field::Favicon
             | Field::Password
             | Field::Jobs
-            | Field::Language => {
+            | Field::Language
+            | Field::Export
+            | Field::ExportDepth => {
                 unreachable!("'{}' does not carry a format value", self.name())
             }
         }
@@ -142,6 +155,7 @@ impl Field {
     fn store_list(self, settings: &mut Settings, value: Vec<String>) {
         match self {
             Field::Exclude => settings.exclude = Some(value),
+            Field::Export => settings.export = Some(value),
             Field::Out
             | Field::Format
             | Field::Title
@@ -150,7 +164,8 @@ impl Field {
             | Field::Favicon
             | Field::Password
             | Field::Jobs
-            | Field::Language => {
+            | Field::Language
+            | Field::ExportDepth => {
                 unreachable!("'{}' does not carry a list value", self.name())
             }
         }
@@ -160,6 +175,7 @@ impl Field {
     fn store_count(self, settings: &mut Settings, value: u32) {
         match self {
             Field::Jobs => settings.jobs = Some(value),
+            Field::ExportDepth => settings.export_depth = Some(value),
             Field::Out
             | Field::Format
             | Field::Title
@@ -168,7 +184,8 @@ impl Field {
             | Field::Exclude
             | Field::Favicon
             | Field::Password
-            | Field::Language => {
+            | Field::Language
+            | Field::Export => {
                 unreachable!("'{}' does not carry a count value", self.name())
             }
         }
@@ -186,7 +203,9 @@ impl Field {
             | Field::Exclude
             | Field::Favicon
             | Field::Password
-            | Field::Jobs => {
+            | Field::Jobs
+            | Field::Export
+            | Field::ExportDepth => {
                 unreachable!("'{}' does not carry a language value", self.name())
             }
         }
@@ -219,6 +238,9 @@ pub(crate) enum Kind {
     /// with commas; the configuration file carries a JSON array. Both hand
     /// the winning list to the shared normalization in the merge.
     List,
+    /// A list of document paths (`export`). Spelled like [`Kind::List`] on
+    /// both surfaces, but normalized and guarded as document paths.
+    DocList,
     /// A positive worker-thread count (`jobs`). The environment spells it a
     /// decimal integer; the configuration file carries a JSON number. Zero
     /// and non-integers are rejected: a build with no worker threads cannot
@@ -285,6 +307,11 @@ impl SettingSpec {
             }
             Kind::List => {
                 let list = parse_env_excludes(self.var, value)?;
+                self.field.store_list(settings, list);
+                Ok(())
+            }
+            Kind::DocList => {
+                let list = parse_env_docs(self.var, value)?;
                 self.field.store_list(settings, list);
                 Ok(())
             }
@@ -368,6 +395,20 @@ impl SettingSpec {
                     list.push(raw);
                 }
                 let list = normalize_excludes(&list)?;
+                self.field.store_list(settings, list);
+            }
+            Kind::DocList => {
+                let Value::Array(entries) = value else {
+                    return Err(wrong_type(key, "an array of strings"));
+                };
+                let mut list = Vec::with_capacity(entries.len());
+                for entry in entries {
+                    let Value::String(raw) = entry else {
+                        return Err(wrong_entry_type(key));
+                    };
+                    list.push(raw);
+                }
+                let list = normalize_docs(&list)?;
                 self.field.store_list(settings, list);
             }
             Kind::Count => {
@@ -462,10 +503,35 @@ pub(crate) const LANGUAGE: SettingSpec = SettingSpec {
     kind: Kind::Language,
 };
 
+/// The selective-export document list setting.
+pub(crate) const EXPORT: SettingSpec = SettingSpec {
+    field: Field::Export,
+    var: "WIKICC_EXPORT",
+    kind: Kind::DocList,
+};
+
+/// The selective-export link-follow depth setting.
+pub(crate) const EXPORT_DEPTH: SettingSpec = SettingSpec {
+    field: Field::ExportDepth,
+    var: "WIKICC_EXPORT-DEPTH",
+    kind: Kind::Count,
+};
+
 /// Every setting this version knows, in the order the [`Settings`] struct
 /// declares them.
-pub(crate) const SETTINGS: [SettingSpec; 10] = [
-    OUT, FORMAT, TITLE, STRICT, HOME, EXCLUDE, FAVICON, PASSWORD, JOBS, LANGUAGE,
+pub(crate) const SETTINGS: [SettingSpec; 12] = [
+    OUT,
+    FORMAT,
+    TITLE,
+    STRICT,
+    HOME,
+    EXCLUDE,
+    FAVICON,
+    PASSWORD,
+    JOBS,
+    LANGUAGE,
+    EXPORT,
+    EXPORT_DEPTH,
 ];
 
 /// Parse a boolean spelled `true`, `false`, `1` or `0`, in any letter case.
@@ -504,6 +570,26 @@ fn parse_env_excludes(var: &str, value: &str) -> Result<Vec<String>> {
             return Err(invalid(
                 var,
                 "entries must be non-empty, comma-separated directory paths",
+            ));
+        }
+        list.push(entry.to_string());
+    }
+    Ok(list)
+}
+
+/// Split an environment export value on commas; an empty entry is a hard
+/// error.
+///
+/// The entries are kept verbatim — whitespace included: the normalization
+/// both other sources share runs later, in [`crate::options::Options::resolve`],
+/// on whichever list wins.
+fn parse_env_docs(var: &str, value: &str) -> Result<Vec<String>> {
+    let mut list = Vec::new();
+    for entry in value.split(',') {
+        if entry.trim().is_empty() {
+            return Err(invalid(
+                var,
+                "entries must be non-empty, comma-separated document paths",
             ));
         }
         list.push(entry.to_string());
@@ -621,6 +707,11 @@ mod tests {
             Field::Password => ("global secret", "\"global secret\""),
             Field::Jobs => ("4", "4"),
             Field::Language => ("zh", "\"zh\""),
+            Field::Export => (
+                "guide/intro.md,guide/next.md",
+                r#"["guide/intro.md", "guide/next.md"]"#,
+            ),
+            Field::ExportDepth => ("2", "2"),
         }
     }
 
@@ -652,6 +743,8 @@ mod tests {
             Field::Password => assert_eq!(options.password.as_deref(), Some("global secret")),
             Field::Jobs => assert_eq!(options.jobs, Some(4)),
             Field::Language => assert_eq!(options.language, Some(Language::Zh)),
+            Field::Export => assert_eq!(options.export, ["guide/intro.md", "guide/next.md"]),
+            Field::ExportDepth => assert_eq!(options.export_depth, 2),
         }
     }
 

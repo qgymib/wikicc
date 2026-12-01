@@ -33,6 +33,11 @@
 //! - `language`: the language the reader's interface copy is rendered in,
 //!   spelled `en` or `zh` (letter case ignored). Without the key the reader
 //!   renders its English copy.
+//! - `export`: the documents exported instead of the whole site, spelled as
+//!   a JSON array of document paths relative to the input folder.
+//! - `export-depth`: the link levels `export` follows beyond the named
+//!   documents, spelled as a JSON number of at least 1. Without the key the
+//!   selection exports the named documents and their assets only.
 //!
 //! The keys and their value grammar are the entries of the settings spec
 //! (`src/options/spec.rs`), not a match arm here: the loader looks each key
@@ -157,7 +162,7 @@ pub fn load(input: &Path) -> Result<SiteConfig> {
 /// through [`parse`], so the default content can never drift away from what
 /// the loader accepts.
 pub fn template() -> &'static str {
-    "{\n  \"home\": null,\n  \"exclude\": null,\n  \"out\": null,\n  \"format\": null,\n  \"title\": null,\n  \"favicon\": null,\n  \"password\": null,\n  \"strict\": null,\n  \"jobs\": null,\n  \"language\": null\n}\n"
+    "{\n  \"home\": null,\n  \"exclude\": null,\n  \"out\": null,\n  \"format\": null,\n  \"title\": null,\n  \"favicon\": null,\n  \"password\": null,\n  \"strict\": null,\n  \"jobs\": null,\n  \"language\": null,\n  \"export\": null,\n  \"export-depth\": null\n}\n"
 }
 
 /// Write the default configuration file into `dir` and report it.

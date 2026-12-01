@@ -34,6 +34,7 @@ pub mod options;
 pub mod pipeline;
 pub mod render;
 pub mod scan;
+pub mod selective;
 pub mod site;
 pub mod writers;
 
