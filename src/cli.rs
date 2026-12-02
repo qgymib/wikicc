@@ -52,6 +52,11 @@ pub struct Cli {
         conflicts_with = "input"
     )]
     pub init_config: Option<PathBuf>,
+
+    /// Open the interactive editor: review the settings and pick the
+    /// documents to export before the build runs
+    #[arg(long, conflicts_with = "init_config")]
+    pub interactive: bool,
 }
 
 impl Cli {
@@ -144,6 +149,21 @@ mod tests {
         assert_eq!(cli.settings.export_depth, Some(2));
         assert!(cli.force);
         assert!(cli.quiet);
+    }
+
+    #[test]
+    fn the_interactive_flag_stands_alone() {
+        let cli = parse(&["wikicc", "docs", "--interactive"]);
+
+        assert!(cli.interactive);
+        assert!(cli.init_config.is_none());
+    }
+
+    #[test]
+    fn interactive_and_init_config_are_mutually_exclusive() {
+        let error = parse_error(&["wikicc", "--interactive", "--init-config"]);
+
+        assert_eq!(error.kind(), ErrorKind::ArgumentConflict);
     }
 
     #[test]
@@ -297,6 +317,7 @@ mod tests {
             "--force",
             "--quiet",
             "--init-config",
+            "--interactive",
         ] {
             assert!(
                 help.contains(expected),

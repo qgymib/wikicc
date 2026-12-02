@@ -189,6 +189,20 @@ impl Options {
         })
     }
 
+    /// The configuration phase of an interactive run: read the environment
+    /// and the configuration file and merge them over the built-in defaults,
+    /// so the editor shows exactly what a plain build would use.
+    ///
+    /// This is a preview, never a second authority: the pipeline reads both
+    /// sources again when it runs and applies the same merge, so the values
+    /// the editor does not touch keep falling back down the chain and the
+    /// edited values ride the command-line slot of the request.
+    pub fn prepare(request: &Request) -> Result<Self> {
+        let env_settings = crate::env::settings()?;
+        let site_config = crate::config::load(&request.input)?;
+        Self::resolve(request, &env_settings, &site_config.settings)
+    }
+
     /// Absolute, lexically normalized input path.
     pub fn normalized_input(&self) -> PathBuf {
         normalize(&self.input)
@@ -916,6 +930,28 @@ mod tests {
         assert_eq!(options.out, PathBuf::from("from-env"));
         assert!(options.strict);
         assert_eq!(options.format, OutputFormat::Pages);
+    }
+
+    #[test]
+    fn prepare_prefills_from_the_configuration_file_on_disk() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        std::fs::write(dir.path().join("intro.md"), "# Intro\n").expect("write doc");
+        std::fs::write(
+            dir.path().join(crate::config::CONFIG_FILE_NAME),
+            r#"{"title": "From Config", "out": "site"}"#,
+        )
+        .expect("write config");
+        let request = Request {
+            input: dir.path().to_path_buf(),
+            settings: Settings::default(),
+            force: false,
+            quiet: false,
+        };
+
+        let options = Options::prepare(&request).expect("the configuration resolves");
+
+        assert_eq!(options.title, "From Config");
+        assert_eq!(options.out, dir.path().join("site"));
     }
 
     #[test]

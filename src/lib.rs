@@ -36,6 +36,7 @@ pub mod render;
 pub mod scan;
 pub mod selective;
 pub mod site;
+pub mod tui;
 pub mod writers;
 
 pub use assets::{ASSET_PLACEHOLDER_PREFIX, Asset, AssetTable, asset_hash, mime_for};

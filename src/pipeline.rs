@@ -137,7 +137,9 @@ pub fn run(request: &Request, out: &mut dyn Write, err: &mut dyn Write) -> Resul
     // on the command line. The scan waits for the merge because the
     // `exclude` entries must be in effect while the tree is walked; resolving
     // `home` still waits for the scan, since it needs the document ids. A
-    // `home` that matches no document only warns.
+    // `home` that matches no document only warns. The interactive editor
+    // rides the same merge: its confirmed form takes the command-line slot
+    // of the request, so the priority never drifts.
     let site_config = config::load(&request.input)?;
     let env_settings = env::settings()?;
     let options = Options::resolve(request, &env_settings, &site_config.settings)?;

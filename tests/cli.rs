@@ -91,6 +91,7 @@ fn help_output_is_pinned_byte_for_byte() {
         "      --force                Overwrite the output directory without confirmation",
         "  -q, --quiet                Suppress the summary line",
         "      --init-config [<DIR>]  Write a default `.wikicc.json` into DIR [default: the current directory] and exit",
+        "      --interactive          Open the interactive editor: review the settings and pick the documents to export before the build runs",
         "  -h, --help                 Print help",
         "  -V, --version              Print version",
     ]
@@ -696,6 +697,31 @@ fn init_config_writes_the_favicon_key() {
         content.contains("\"favicon\": null"),
         "the starter names every key this version knows: {content}"
     );
+}
+
+#[test]
+fn interactive_and_init_config_are_mutually_exclusive() {
+    wikicc()
+        .arg("--interactive")
+        .arg("--init-config")
+        .assert()
+        .code(2);
+}
+
+#[test]
+fn interactive_mode_requires_a_terminal_and_exits_with_1() {
+    let dir = fixture();
+
+    // The test harness runs with piped stdin/stdout, which is no terminal:
+    // the interactive mode refuses to start rather than misbehaving.
+    wikicc()
+        .arg(dir.path())
+        .arg("--interactive")
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains(
+            "interactive mode needs a terminal",
+        ));
 }
 
 /// An environment fixture: a configuration file the variables must override.

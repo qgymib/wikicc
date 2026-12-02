@@ -187,6 +187,9 @@ wikicc [OPTIONS] [INPUT_DIR]
       --init-config [DIR]
                          Write a default .wikicc.json into DIR [default: the
                          current directory] and exit
+      --interactive      Open the interactive editor: review the settings
+                         and pick the documents to export before the build
+                         runs
   -h, --help             Print help
   -V, --version          Print version
 ```
@@ -205,10 +208,22 @@ wikicc path/to/docs --password "opensesame"      # the same seal, but the passwo
 wikicc path/to/docs --jobs 4              # cap the parallel build at four worker threads
 wikicc path/to/docs --language zh         # build the reader's interface copy in Chinese
 wikicc --init-config path/to/docs         # writes path/to/docs/.wikicc.json
+wikicc path/to/docs --interactive         # edit the settings and pick the export selection in a TUI
 ```
 
 A successful build prints a summary line and reports diagnostics on stderr;
 `--quiet` suppresses the summary only.
+
+### Interactive export
+
+`wikicc path/to/docs --interactive` opens a terminal editor instead of
+building right away. Its first page shows all twelve settings, prefilled
+with the values the ordinary merge would use (command line over `WIKICC_*`
+variables over `.wikicc.json` over the built-in defaults); the second page
+lists the scanned documents to tick for the `export` selection. Confirming
+builds immediately with the edited values; leaving with `Esc` builds
+nothing and writes nothing. The editor needs a real terminal and refuses to
+start over a pipe.
 
 ### Environment variables
 
