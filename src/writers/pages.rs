@@ -25,26 +25,21 @@
 //! redeploy removed; freshness travels in the manifest's per-document content
 //! hash instead. The names are safe on Windows, in URLs and on static hosts.
 //!
-//! Ordering is deliberate and preserves the "fail before writing" guarantee
-//! the other writers keep: every chunk's and the shell's placeholders are
-//! expanded first (an unknown hash fails before a single file exists), then
-//! the assets are written, then the chunks, then `search.json`, and
-//! `index.html` last. The page therefore never references a file that is not
-//! on disk yet, and `index.html` appearing means the build finished writing
-//! resources. `AssetTable` iterates in hash order and chunks follow scan
-//! order, so two builds of the same input produce byte-identical directories.
-
-use std::path::{Path, PathBuf};
+//! The expansion runs first: every chunk's and the shell's placeholders are
+//! expanded before the artifact is built (an unknown hash fails before a
+//! single entry exists), so no sink — disk or memory — can ever receive a
+//! partial output. `AssetTable` iterates in hash order and chunks follow scan
+//! order, so two builds of the same input produce byte-identical artifacts.
+//! This is also the layout `--serve` builds into memory: the reader already
+//! speaks it, so the HTTP server answers from the same bytes a static host
+//! would have carried.
 
 use crate::error::{Error, Result};
 use crate::options::OutputFormat;
-use crate::render::{PAGES_DIR_NAME, RenderedOutput, SEARCH_FILE_NAME};
+use crate::render::{RenderedOutput, SEARCH_FILE_NAME};
 use crate::site::SiteBuild;
 
-use super::{
-    ASSETS_DIR_NAME, HTML_FILE_NAME, SiteWriter, WriteReport, asset_file_name, asset_relative_path,
-    expand_placeholders, io_error,
-};
+use super::{Artifact, HTML_FILE_NAME, SiteWriter, asset_relative_path, expand_placeholders};
 
 /// Writer for [`OutputFormat::Pages`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -55,12 +50,7 @@ impl SiteWriter for PagesWriter {
         OutputFormat::Pages
     }
 
-    fn write(
-        &self,
-        build: &SiteBuild,
-        rendered: &RenderedOutput,
-        out: &Path,
-    ) -> Result<WriteReport> {
+    fn emit(&self, build: &SiteBuild, rendered: &RenderedOutput) -> Result<Artifact> {
         let pages = match rendered {
             RenderedOutput::Pages(pages) => pages,
             _ => {
@@ -70,127 +60,51 @@ impl SiteWriter for PagesWriter {
             }
         };
 
-        // Expanding every chunk first keeps the "fail before writing"
+        let mut artifact = Artifact::new();
+        artifact.set_asset_count(build.assets.len());
+
+        // Expanding every chunk first keeps the "fail before producing"
         // guarantee: a chunk that references an unregistered resource produces
-        // no directory at all.
-        let mut expanded = Vec::with_capacity(pages.chunks.len());
+        // no artifact at all. The chunk names are already forward-slash URL
+        // paths relative to `index.html`, which is exactly the artifact key.
         for chunk in &pages.chunks {
             let (json, _) = expand_placeholders(&chunk.json, &build.assets, |asset, sink| {
                 sink.push_str(&asset_relative_path(asset));
                 Ok(())
             })?;
-            expanded.push((chunk.name.as_str(), json));
+            artifact.insert(chunk.name.as_str(), json.into_bytes());
         }
 
         // The shell carries the favicon placeholder in its head, so it is
-        // expanded like the chunks — still before anything is written.
+        // expanded like the chunks — still before anything is produced.
         let (shell_html, _) =
             expand_placeholders(&pages.shell.html, &build.assets, |asset, sink| {
                 sink.push_str(&asset_relative_path(asset));
                 Ok(())
             })?;
 
-        let mut files = 0;
-        let mut bytes = 0u64;
-
-        if !build.assets.is_empty() {
-            let assets_dir = out.join(ASSETS_DIR_NAME);
-            std::fs::create_dir_all(&assets_dir)
-                .map_err(|error| io_error("create the asset directory", &assets_dir, error))?;
-
-            // Hash order, so the write order is independent of discovery order.
-            for (_, asset) in build.assets.iter() {
-                let path = assets_dir.join(asset_file_name(asset));
-                std::fs::write(&path, &asset.bytes)
-                    .map_err(|error| io_error("write the asset", &path, error))?;
-                files += 1;
-                bytes += asset.len() as u64;
-            }
+        // Hash order, so the layout is independent of discovery order.
+        for (_, asset) in build.assets.iter() {
+            artifact.insert(asset_relative_path(asset), asset.bytes.clone());
         }
 
-        if !expanded.is_empty() {
-            let pages_dir = out.join(PAGES_DIR_NAME);
-            std::fs::create_dir_all(&pages_dir)
-                .map_err(|error| io_error("create the chunk directory", &pages_dir, error))?;
-
-            // Scan order, so the write order is independent of discovery order.
-            // Nested ids create nested directories, which `create_dir_all`
-            // covers per chunk.
-            for (name, json) in &expanded {
-                let path = chunk_path(out, name);
-                if let Some(parent) = path.parent() {
-                    std::fs::create_dir_all(parent)
-                        .map_err(|error| io_error("create the chunk directory", parent, error))?;
-                }
-                std::fs::write(&path, json.as_bytes())
-                    .map_err(|error| io_error("write the chunk", &path, error))?;
-                files += 1;
-                bytes += json.len() as u64;
-            }
-        }
-
-        // The corpus is written even for an empty site, so the layout of the
+        // The corpus exists even for an empty site, so the layout of the
         // artifact never depends on the content it carries.
-        let search_path = out.join(SEARCH_FILE_NAME);
-        std::fs::write(&search_path, pages.search_json.as_bytes())
-            .map_err(|error| io_error("write the search corpus", &search_path, error))?;
-        files += 1;
-        bytes += pages.search_json.len() as u64;
+        artifact.insert(SEARCH_FILE_NAME, pages.search_json.as_bytes().to_vec());
+        artifact.insert(HTML_FILE_NAME, shell_html.into_bytes());
 
-        let page = out.join(HTML_FILE_NAME);
-        std::fs::write(&page, shell_html.as_bytes())
-            .map_err(|error| io_error("write the page", &page, error))?;
-        files += 1;
-        bytes += shell_html.len() as u64;
-
-        Ok(WriteReport {
-            files,
-            bytes,
-            // One file per unique resource: content-addressed names collapse
-            // duplicates before the writer ever sees them.
-            assets: build.assets.len(),
-        })
+        Ok(artifact)
     }
-}
-
-/// On-disk path of a chunk `name` (a `/`-separated URL path) inside `out`.
-///
-/// The name is split on the literal separator instead of being passed to
-/// `Path::join` as one string, so the path is built from real components and
-/// never depends on how the host filesystem treats `/` inside a segment.
-fn chunk_path(out: &Path, name: &str) -> PathBuf {
-    let mut path = out.to_path_buf();
-    for part in name.split('/') {
-        path.push(part);
-    }
-    path
 }
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
+    use std::path::Path;
 
     use super::*;
     use crate::assets::AssetTable;
     use crate::render::{RenderedPages, RenderedSite, chunk_file_name};
     use crate::site::{SiteBundle, Stats};
-
-    /// Names of the entries directly inside `dir`, sorted.
-    fn entry_names(dir: &Path) -> Vec<String> {
-        let mut names: Vec<String> = fs::read_dir(dir)
-            .expect("read the output directory")
-            .map(|entry| {
-                entry
-                    .expect("read a directory entry")
-                    .file_name()
-                    .to_string_lossy()
-                    .into_owned()
-            })
-            .collect();
-        names.sort();
-
-        names
-    }
 
     /// Build whose assets are the given `(file name, content)` pairs.
     fn build_with(assets: &[(&str, &[u8])]) -> (SiteBuild, Vec<String>) {
@@ -239,81 +153,80 @@ mod tests {
         }
     }
 
+    /// The artifact keys, sorted — the layout the artifact carries.
+    fn keys(artifact: &Artifact) -> Vec<String> {
+        let mut keys: Vec<String> = artifact.iter().map(|(path, _)| path.to_string()).collect();
+        keys.sort();
+        keys
+    }
+
     #[test]
     fn the_writer_declares_its_format() {
         assert_eq!(PagesWriter.format(), OutputFormat::Pages);
     }
 
     #[test]
-    fn a_shell_render_is_refused_instead_of_written() {
-        let dir = tempfile::tempdir().expect("temp dir");
+    fn a_shell_render_is_refused_instead_of_emitted() {
         let (build, _) = build_with(&[]);
         let rendered = RenderedOutput::Page(RenderedSite {
             html: "<html></html>".to_string(),
         });
 
         let error = PagesWriter
-            .write(&build, &rendered, dir.path())
+            .emit(&build, &rendered)
             .expect_err("mismatched render");
 
         assert!(
             error.to_string().contains("shell render"),
             "unexpected message: {error}"
         );
-        assert!(
-            !dir.path().join(HTML_FILE_NAME).exists(),
-            "a mismatched render must not leave an artifact"
-        );
     }
 
     #[test]
     fn the_layout_is_shell_chunks_corpus_and_assets() {
-        let dir = tempfile::tempdir().expect("temp dir");
         let (build, hashes) = build_with(&[("logo.svg", b"<svg/>")]);
         let rendered = RenderedOutput::Pages(pages_with(2));
 
-        let report = PagesWriter
-            .write(&build, &rendered, dir.path())
-            .expect("write");
+        let artifact = PagesWriter.emit(&build, &rendered).expect("emit");
 
         // The shell, the corpus, two chunks and one asset.
+        assert_eq!(artifact.len(), 5);
+        let report = artifact.report();
         assert_eq!(report.files, 5);
         assert_eq!(report.assets, 1);
         assert_eq!(
-            entry_names(dir.path()),
-            ["assets", "index.html", "pages", "search.json"]
+            keys(&artifact),
+            [
+                format!("assets/{}.svg", hashes[0]),
+                HTML_FILE_NAME.to_string(),
+                "pages/doc0.md.json".to_string(),
+                "pages/doc1.md.json".to_string(),
+                SEARCH_FILE_NAME.to_string(),
+            ]
         );
         assert_eq!(
-            entry_names(&dir.path().join("pages")),
-            ["doc0.md.json", "doc1.md.json"]
-        );
-        assert_eq!(
-            fs::read(dir.path().join("pages").join("doc0.md.json")).expect("chunk"),
+            artifact.get("pages/doc0.md.json").expect("chunk"),
             br#"{"id":"doc0.md"}"#
         );
         assert_eq!(
-            fs::read(dir.path().join("search.json")).expect("corpus"),
+            artifact.get(SEARCH_FILE_NAME).expect("corpus"),
             br#"{"docs":[]}"#
         );
         assert_eq!(
-            fs::read(
-                dir.path()
-                    .join(ASSETS_DIR_NAME)
-                    .join(format!("{}.svg", hashes[0]))
-            )
-            .expect("asset"),
+            artifact
+                .get(&format!("assets/{}.svg", hashes[0]))
+                .expect("asset"),
             b"<svg/>"
         );
         assert_eq!(
             report.bytes,
             13 + 11 + 16 + 16 + 6,
-            "the report counts the bytes it wrote, not the bytes it received"
+            "the report counts the bytes the artifact carries"
         );
     }
 
     #[test]
-    fn nested_ids_create_nested_chunk_directories() {
-        let dir = tempfile::tempdir().expect("temp dir");
+    fn nested_ids_become_nested_chunk_paths() {
         let (build, _) = build_with(&[]);
         let mut pages = pages_with(0);
         pages.chunks.push(crate::render::ChunkArtifact {
@@ -323,42 +236,34 @@ mod tests {
         });
         let rendered = RenderedOutput::Pages(pages);
 
-        PagesWriter
-            .write(&build, &rendered, dir.path())
-            .expect("write");
+        let artifact = PagesWriter.emit(&build, &rendered).expect("emit");
 
         assert_eq!(
-            entry_names(&dir.path().join("pages")),
-            ["guide"],
-            "the chunk directory holds one entry per top-level id segment"
-        );
-        assert_eq!(
-            entry_names(&dir.path().join("pages").join("guide")),
-            ["intro.md.json"]
+            artifact
+                .get("pages/guide/intro.md.json")
+                .expect("nested chunk"),
+            br#"{"id":"guide/intro.md"}"#,
+            "the chunk name is already a forward-slash URL path"
         );
     }
 
     #[test]
-    fn an_empty_site_writes_shell_and_corpus_but_no_pages_nor_assets() {
-        let dir = tempfile::tempdir().expect("temp dir");
+    fn an_empty_site_holds_shell_and_corpus_but_no_pages_nor_assets() {
         let (build, _) = build_with(&[]);
         let rendered = RenderedOutput::Pages(pages_with(0));
 
-        let report = PagesWriter
-            .write(&build, &rendered, dir.path())
-            .expect("write");
+        let artifact = PagesWriter.emit(&build, &rendered).expect("emit");
 
-        assert_eq!(report.files, 2);
+        assert_eq!(artifact.len(), 2);
         assert_eq!(
-            entry_names(dir.path()),
-            ["index.html", "search.json"],
-            "an empty chunk or asset directory would only look like a broken build"
+            keys(&artifact),
+            [HTML_FILE_NAME.to_string(), SEARCH_FILE_NAME.to_string()],
+            "an empty chunk or asset section would only look like a broken build"
         );
     }
 
     #[test]
     fn placeholders_become_relative_asset_addresses_in_chunks() {
-        let dir = tempfile::tempdir().expect("temp dir");
         let (build, hashes) = build_with(&[("logo.svg", b"<svg/>")]);
         let mut pages = pages_with(0);
         pages.chunks.push(crate::render::ChunkArtifact {
@@ -368,11 +273,10 @@ mod tests {
         });
         let rendered = RenderedOutput::Pages(pages);
 
-        PagesWriter
-            .write(&build, &rendered, dir.path())
-            .expect("write");
+        let artifact = PagesWriter.emit(&build, &rendered).expect("emit");
 
-        let chunk = fs::read_to_string(dir.path().join("pages").join("a.md.json")).expect("chunk");
+        let chunk = String::from_utf8(artifact.get("pages/a.md.json").expect("chunk").to_vec())
+            .expect("utf-8 chunk");
         assert_eq!(
             chunk,
             format!(r#"{{"html":"<img src=\"assets/{}.svg\">"}}"#, hashes[0])
@@ -382,7 +286,6 @@ mod tests {
 
     #[test]
     fn the_shell_placeholders_become_relative_asset_addresses() {
-        let dir = tempfile::tempdir().expect("temp dir");
         let (build, hashes) = build_with(&[("logo.svg", b"<svg/>")]);
         let mut pages = pages_with(0);
         pages.shell = RenderedSite {
@@ -390,22 +293,20 @@ mod tests {
         };
         let rendered = RenderedOutput::Pages(pages);
 
-        PagesWriter
-            .write(&build, &rendered, dir.path())
-            .expect("write");
+        let artifact = PagesWriter.emit(&build, &rendered).expect("emit");
 
-        let shell = fs::read_to_string(dir.path().join(HTML_FILE_NAME)).expect("shell");
+        let shell = String::from_utf8(artifact.get(HTML_FILE_NAME).expect("shell").to_vec())
+            .expect("utf-8 shell");
         assert_eq!(
             shell,
             format!(r#"<link rel="icon" href="assets/{}.svg">"#, hashes[0]),
-            "the favicon link addresses the asset the writer put next to the page"
+            "the favicon link addresses the asset the artifact carries next to the page"
         );
         assert!(!shell.contains("wikicc-asset:"));
     }
 
     #[test]
-    fn an_unknown_placeholder_in_the_shell_fails_before_anything_is_written() {
-        let dir = tempfile::tempdir().expect("temp dir");
+    fn an_unknown_placeholder_in_the_shell_fails_the_emit() {
         let (build, _) = build_with(&[]);
         let mut pages = pages_with(0);
         pages.shell = RenderedSite {
@@ -414,23 +315,17 @@ mod tests {
         let rendered = RenderedOutput::Pages(pages);
 
         let error = PagesWriter
-            .write(&build, &rendered, dir.path())
+            .emit(&build, &rendered)
             .expect_err("unknown placeholder in the shell");
 
         assert!(
             error.to_string().contains("unknown asset placeholder"),
             "unexpected message: {error}"
         );
-        assert_eq!(
-            entry_names(dir.path()),
-            Vec::<String>::new(),
-            "a failed expansion must not leave a partial artifact"
-        );
     }
 
     #[test]
-    fn an_unknown_placeholder_fails_before_anything_is_written() {
-        let dir = tempfile::tempdir().expect("temp dir");
+    fn an_unknown_placeholder_in_a_chunk_fails_the_emit() {
         let (build, _) = build_with(&[]);
         let mut pages = pages_with(0);
         pages.chunks.push(crate::render::ChunkArtifact {
@@ -441,55 +336,17 @@ mod tests {
         let rendered = RenderedOutput::Pages(pages);
 
         let error = PagesWriter
-            .write(&build, &rendered, dir.path())
+            .emit(&build, &rendered)
             .expect_err("unknown placeholder");
 
         assert!(
             error.to_string().contains("unknown asset placeholder"),
             "unexpected message: {error}"
         );
-        assert_eq!(
-            entry_names(dir.path()),
-            Vec::<String>::new(),
-            "a failed expansion must not leave a partial artifact"
-        );
     }
 
     #[test]
-    fn the_shell_page_is_written_last() {
-        let dir = tempfile::tempdir().expect("temp dir");
-        let (build, _) = build_with(&[]);
-
-        // A reader that arrives while the writer runs must never see a page
-        // whose sibling files are not on disk yet, which is why the page is
-        // the last file the writer touches. The mtimes pin that order down.
-        let rendered = RenderedOutput::Pages(pages_with(1));
-        PagesWriter
-            .write(&build, &rendered, dir.path())
-            .expect("write");
-
-        let page = fs::metadata(dir.path().join(HTML_FILE_NAME))
-            .expect("the page exists")
-            .modified()
-            .expect("page mtime");
-        let corpus = fs::metadata(dir.path().join(SEARCH_FILE_NAME))
-            .expect("the corpus exists")
-            .modified()
-            .expect("corpus mtime");
-        let chunk = fs::metadata(dir.path().join("pages").join("doc0.md.json"))
-            .expect("the chunk exists")
-            .modified()
-            .expect("chunk mtime");
-
-        assert!(
-            page >= corpus && page >= chunk,
-            "the page must not predate the files it references"
-        );
-    }
-
-    #[test]
-    fn every_written_file_is_utf8_without_a_bom() {
-        let dir = tempfile::tempdir().expect("temp dir");
+    fn every_entry_is_utf8_without_a_bom() {
         let (build, _) = build_with(&[]);
         let mut pages = pages_with(0);
         pages.chunks.push(crate::render::ChunkArtifact {
@@ -503,41 +360,16 @@ mod tests {
         };
         let rendered = RenderedOutput::Pages(pages);
 
-        PagesWriter
-            .write(&build, &rendered, dir.path())
-            .expect("write");
+        let artifact = PagesWriter.emit(&build, &rendered).expect("emit");
 
-        for path in [
-            dir.path().join(HTML_FILE_NAME),
-            dir.path().join(SEARCH_FILE_NAME),
-            dir.path().join("pages").join("%E4%B8%AD%E6%96%87.md.json"),
-        ] {
-            let bytes = fs::read(&path).expect("read the file");
+        for (path, bytes) in artifact.iter() {
             assert_ne!(
                 bytes.get(..3),
                 Some(&b"\xEF\xBB\xBF"[..]),
-                "{} carries a BOM",
-                path.display()
+                "{path} carries a BOM"
             );
-            let text = String::from_utf8(bytes).expect("valid utf-8");
-            assert!(
-                text.contains('说'),
-                "{} keeps the text verbatim",
-                path.display()
-            );
+            let text = String::from_utf8(bytes.to_vec()).expect("valid utf-8");
+            assert!(text.contains('说'), "{path} keeps the text verbatim");
         }
-    }
-
-    #[test]
-    fn chunk_paths_are_built_from_url_segments() {
-        let path = chunk_path(Path::new("out"), "pages/guide/intro.md.json");
-
-        assert_eq!(
-            path,
-            Path::new("out")
-                .join("pages")
-                .join("guide")
-                .join("intro.md.json")
-        );
     }
 }

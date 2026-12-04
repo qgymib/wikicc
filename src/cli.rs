@@ -4,11 +4,13 @@
 //! environment and the configuration file, and deriving defaults, happens in
 //! [`crate::options`], so the pipeline never has to look at clap types.
 
+use std::net::SocketAddr;
 use std::path::PathBuf;
 
 use clap::Parser;
 
 use crate::options::{Request, Settings};
+use crate::serve::addr::parse_bind_addr;
 
 /// Compile a folder of Markdown documents into an offline HTML reader.
 #[derive(Debug, Clone, PartialEq, Eq, Parser)]
@@ -57,6 +59,18 @@ pub struct Cli {
     /// documents to export before the build runs
     #[arg(long, conflicts_with = "init_config")]
     pub interactive: bool,
+
+    /// Build in memory, then serve on ADDR (a port or IP:PORT) and rebuild on every change
+    #[arg(
+        long,
+        value_name = "ADDR",
+        num_args(0..=1),
+        require_equals = true,
+        default_missing_value = "127.0.0.1:8321",
+        value_parser = parse_bind_addr,
+        conflicts_with = "init_config"
+    )]
+    pub serve: Option<SocketAddr>,
 }
 
 impl Cli {
@@ -162,6 +176,67 @@ mod tests {
     #[test]
     fn interactive_and_init_config_are_mutually_exclusive() {
         let error = parse_error(&["wikicc", "--interactive", "--init-config"]);
+
+        assert_eq!(error.kind(), ErrorKind::ArgumentConflict);
+    }
+
+    #[test]
+    fn serve_alone_defaults_to_loopback_8321() {
+        let cli = parse(&["wikicc", "docs", "--serve"]);
+
+        assert_eq!(cli.serve, Some("127.0.0.1:8321".parse().unwrap()));
+    }
+
+    #[test]
+    fn serve_takes_a_port() {
+        let cli = parse(&["wikicc", "docs", "--serve=9000"]);
+
+        assert_eq!(cli.serve, Some("127.0.0.1:9000".parse().unwrap()));
+    }
+
+    #[test]
+    fn serve_takes_an_address() {
+        let cli = parse(&["wikicc", "docs", "--serve=0.0.0.0:9000"]);
+
+        assert_eq!(cli.serve, Some("0.0.0.0:9000".parse().unwrap()));
+    }
+
+    #[test]
+    fn serve_takes_a_bracketed_ipv6_address() {
+        let cli = parse(&["wikicc", "docs", "--serve=[::1]:9000"]);
+
+        assert_eq!(cli.serve, Some("[::1]:9000".parse().unwrap()));
+    }
+
+    #[test]
+    fn serve_accepts_port_zero() {
+        let cli = parse(&["wikicc", "docs", "--serve=127.0.0.1:0"]);
+
+        assert_eq!(cli.serve, Some("127.0.0.1:0".parse().unwrap()));
+    }
+
+    #[test]
+    fn a_positional_after_a_bare_serve_is_the_input() {
+        let cli = parse(&["wikicc", "--serve", "docs"]);
+
+        assert_eq!(cli.serve, Some("127.0.0.1:8321".parse().unwrap()));
+        assert_eq!(cli.input, Some(PathBuf::from("docs")));
+    }
+
+    #[test]
+    fn a_non_address_is_a_usage_error() {
+        let error = parse_error(&["wikicc", "docs", "--serve=docs"]);
+
+        assert_eq!(error.kind(), ErrorKind::ValueValidation);
+        assert!(
+            error.to_string().contains("invalid serve address 'docs'"),
+            "unexpected error text: {error}"
+        );
+    }
+
+    #[test]
+    fn serve_and_init_config_are_mutually_exclusive() {
+        let error = parse_error(&["wikicc", "--serve", "--init-config"]);
 
         assert_eq!(error.kind(), ErrorKind::ArgumentConflict);
     }
@@ -318,6 +393,7 @@ mod tests {
             "--quiet",
             "--init-config",
             "--interactive",
+            "--serve",
         ] {
             assert!(
                 help.contains(expected),

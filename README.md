@@ -43,6 +43,16 @@ their chapter outline.
 - **Theme** toggle (light/dark) and a layout that stays usable down to phone
   width.
 
+### Writing loop
+
+- **Serve and rebuild**: `--serve` builds the site in memory, serves it on a
+  local address, and rebuilds on every change below the input folder — one
+  flag closes the writer's loop. A failed rebuild keeps the last good
+  artifact; Ctrl-C exits cleanly.
+- **Live reload**: while serving, every open page reloads itself after a
+  successful rebuild. The reload script lives in the served bytes only —
+  the artifact of a plain build is untouched.
+
 ### Markdown support
 
 - GitHub-flavored Markdown: tables, task lists, strikethrough and footnotes.
@@ -190,6 +200,8 @@ wikicc [OPTIONS] [INPUT_DIR]
       --interactive      Open the interactive editor: review the settings
                          and pick the documents to export before the build
                          runs
+      --serve[=ADDR]     Build in memory, then serve on ADDR (a port or
+                         IP:PORT) and rebuild on every change
   -h, --help             Print help
   -V, --version          Print version
 ```
@@ -209,6 +221,9 @@ wikicc path/to/docs --jobs 4              # cap the parallel build at four worke
 wikicc path/to/docs --language zh         # build the reader's interface copy in Chinese
 wikicc --init-config path/to/docs         # writes path/to/docs/.wikicc.json
 wikicc path/to/docs --interactive         # edit the settings and pick the export selection in a TUI
+wikicc path/to/docs --serve               # build in memory, serve on http://127.0.0.1:8321/ and rebuild on change
+wikicc path/to/docs --serve=9000          # serve on a chosen port
+wikicc path/to/docs --serve=0.0.0.0:9000  # serve on a network interface
 ```
 
 A successful build prints a summary line and reports diagnostics on stderr;
@@ -224,6 +239,66 @@ lists the scanned documents to tick for the `export` selection. Confirming
 builds immediately with the edited values; leaving with `Esc` builds
 nothing and writes nothing. The editor needs a real terminal and refuses to
 start over a pipe.
+
+### Serve and rebuild
+
+`wikicc path/to/docs --serve` closes the writer's loop with one flag: it
+builds the site **entirely in memory**, serves it on a local address, and
+rebuilds on every change below the input folder. Nothing is written to disk —
+no output directory, no temporary files. Because there is no output artifact
+to pick, `--format` and `--out` are refused (whatever source names them, exit
+1): serve always builds the pages layout, the one the HTTP reader speaks.
+
+| Typed | Binds |
+| --- | --- |
+| `--serve` | `127.0.0.1:8321` |
+| `--serve=9000` | `127.0.0.1:9000` |
+| `--serve=0.0.0.0:9000` | `0.0.0.0:9000` |
+| `--serve=[::1]:9000` | `[::1]:9000` |
+| `--serve=127.0.0.1:0` | a free port; the printed URL names the real one |
+
+The value is taken with `=` only, so `wikicc --serve docs` is unambiguous:
+`docs` is the input folder. An address that cannot be parsed — a host name,
+an out-of-range port — is a usage error. A non-loopback address prints one
+note on stderr so an interface typed by mistake is visible.
+
+- **What is watched.** Every file below the input folder, not only
+  Markdown: assets have arbitrary extensions and `.wikicc.json` is a file.
+- **What is ignored.** The default output directory (`<input>/dist`, which a
+  plain build writes and serve never touches), the `exclude` entries,
+  dot-directories and the directory names the scan skips.
+- **The first build.** Behaves exactly like a plain build, including its
+  exit code on failure; the server starts only after a successful build, and
+  its artifact sits in memory, byte-identical to a plain `pages` build.
+- **Failures.** A failed rebuild prints its error and a note that the
+  previous artifact is kept, still serving — the process never ends on one.
+  The exit code at Ctrl-C is 0 whatever the last rebuild's outcome.
+- **Ctrl-C.** The first press lets a build in flight finish and exits 0; a
+  second press exits 130 at once.
+- **Settings picked up live.** `.wikicc.json` is a watched file, so a
+  changed `home`, `title` or `exclude` reaches the next rebuild. Changing an
+  `exclude` entry changes what the watcher ignores only after a restart: the
+  watch roots are pinned at start.
+
+#### Live reload
+
+Live reload is always on while serving. The served shell subscribes to a
+reload channel (`/__wikicc/sse`); after every **successful** rebuild the
+process pushes one event and every open page reloads itself — a full
+`location.reload()`, like F5. A failed rebuild sends nothing, so the page
+keeps showing the last good artifact while the error waits on stderr.
+
+The reload script exists only in the served bytes: the artifact of a plain
+build is byte-identical, and nothing is added to the reader bundle.
+
+Because a reload is a full page load, the reader's in-memory session is
+dropped on every rebuild — scroll position, unlocked encrypted documents and
+the password. A sealed site therefore asks for the password again after each
+save; the password never touches persistent storage, so there is nothing to
+restore it from.
+
+`--quiet` silences the rebuild summaries only; the `serving …` line is
+always printed.
 
 ### Environment variables
 

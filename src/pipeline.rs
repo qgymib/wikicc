@@ -51,6 +51,7 @@ use crate::options::{self, Options, OutputFormat, Request};
 use crate::render::{RenderedOutput, render_pages, render_site};
 use crate::scan::{self, Severity};
 use crate::selective;
+use crate::serve::MemoryStore;
 use crate::site::{self, Stats};
 use crate::writers::{self, WriteReport};
 
@@ -78,6 +79,19 @@ impl BuildOutcome {
             count(self.stats.assets, "asset", "assets"),
             options.out.display(),
             options.format,
+            self.elapsed.as_millis()
+        )
+    }
+
+    /// One-line summary for stdout in serve mode, where the artifact lives in
+    /// memory and neither a directory nor a format is named.
+    ///
+    /// `compiled 3 documents, 1 asset -> in-memory (serve) in 412 ms`
+    pub fn summary_in_memory(&self) -> String {
+        format!(
+            "compiled {}, {} -> in-memory (serve) in {} ms",
+            count(self.stats.documents, "document", "documents"),
+            count(self.stats.assets, "asset", "assets"),
             self.elapsed.as_millis()
         )
     }
@@ -117,6 +131,15 @@ fn worker_threads(options: &Options) -> usize {
     }
 }
 
+/// Where the write stage's artifact goes.
+enum Sink<'a> {
+    /// The disk sink: the artifact lands in the resolved output directory.
+    Disk,
+    /// The memory sink: the artifact replaces the serve store's table and the
+    /// HTTP server answers from it. Nothing reaches the disk.
+    Memory(&'a MemoryStore),
+}
+
 /// Run the whole pipeline for `request`.
 ///
 /// Diagnostics and the warning summary go to `err`; the summary line goes to
@@ -124,6 +147,31 @@ fn worker_threads(options: &Options) -> usize {
 /// flushed by their owners, so a caller that owns a buffer sees everything
 /// after the call returns.
 pub fn run(request: &Request, out: &mut dyn Write, err: &mut dyn Write) -> Result<BuildOutcome> {
+    run_with(request, Sink::Disk, out, err)
+}
+
+/// Run the whole pipeline for `request` in serve mode: the artifact of the
+/// `pages` layout is built entirely in memory and replaces `store`'s table.
+///
+/// The output directory guards are skipped — serving writes nothing to disk —
+/// and the summary line names the memory sink. A failure leaves `store`
+/// untouched, so the server keeps answering from the previous artifact.
+pub fn run_in_memory(
+    request: &Request,
+    store: &MemoryStore,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Result<BuildOutcome> {
+    run_with(request, Sink::Memory(store), out, err)
+}
+
+/// The one pipeline body behind [`run`] and [`run_in_memory`].
+fn run_with(
+    request: &Request,
+    sink: Sink<'_>,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Result<BuildOutcome> {
     let started = Instant::now();
 
     options::validate_input(&request.input)?;
@@ -143,7 +191,12 @@ pub fn run(request: &Request, out: &mut dyn Write, err: &mut dyn Write) -> Resul
     let site_config = config::load(&request.input)?;
     let env_settings = env::settings()?;
     let options = Options::resolve(request, &env_settings, &site_config.settings)?;
-    options::validate_paths(&options.input, &options.out)?;
+    // The output-directory guards protect the disk sink only: serve mode
+    // writes nothing to disk, so the resolved `out` (which is only ever the
+    // default there) is a scan/watch root, never a written one.
+    if matches!(sink, Sink::Disk) {
+        options::validate_paths(&options.input, &options.out)?;
+    }
 
     // The favicon is an explicit instruction like the configuration itself:
     // a file that cannot be read aborts the build here, before the scan, so
@@ -234,22 +287,32 @@ pub fn run(request: &Request, out: &mut dyn Write, err: &mut dyn Write) -> Resul
     }
 
     // Rendering and writing happen only after the `--strict` gate, so a build
-    // that fails on warnings never leaves a half-written output directory (and
-    // never wipes a previous one). The pages format renders into its own
-    // projection — shell, chunks, corpus — because the shell-only render would
-    // embed every document body the artifact never carries.
-    let rendered = if options.format == OutputFormat::Pages {
+    // that fails on warnings never produces a half-written output (and never
+    // wipes a previous one). The writers emit the complete artifact in memory;
+    // the sink below decides where it goes. The pages format renders into its
+    // own projection — shell, chunks, corpus — because the shell-only render
+    // would embed every document body the artifact never carries; serve mode
+    // always uses that projection, since the HTTP server serves the pages
+    // layout the reader already speaks.
+    let format = match sink {
+        Sink::Memory(_) => OutputFormat::Pages,
+        Sink::Disk => options.format,
+    };
+    let rendered = if format == OutputFormat::Pages {
         RenderedOutput::Pages(render_pages(&build.bundle, &favicon_href)?)
     } else {
         RenderedOutput::Page(render_site(&build.bundle, &favicon_href)?)
     };
-    let written = writers::write_site(
-        options.format,
-        &build,
-        &rendered,
-        &options.out,
-        options.force,
-    )?;
+    let artifact = writers::writer_for(format).emit(&build, &rendered)?;
+
+    let written = match sink {
+        Sink::Memory(store) => {
+            let report = artifact.report();
+            store.replace(artifact);
+            report
+        }
+        Sink::Disk => writers::write_artifact(&artifact, &options.out, options.force)?,
+    };
 
     let outcome = BuildOutcome {
         stats: build.bundle.stats,
@@ -259,7 +322,11 @@ pub fn run(request: &Request, out: &mut dyn Write, err: &mut dyn Write) -> Resul
     };
 
     if !options.quiet {
-        writeln!(out, "{}", outcome.summary(&options))?;
+        let summary = match sink {
+            Sink::Memory(_) => outcome.summary_in_memory(),
+            Sink::Disk => outcome.summary(&options),
+        };
+        writeln!(out, "{summary}")?;
     }
 
     Ok(outcome)

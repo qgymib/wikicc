@@ -1,10 +1,11 @@
-//! Write stage: turn the rendered output into the artifact of the selected format.
+//! Write stage: turn the rendered output into the artifact of the selected
+//! format.
 //!
 //! This is the `write` stage described in `docs/design.md`. The render stage
 //! hands over output in which every local resource is addressed by the opaque
 //! placeholder [`crate::ASSET_PLACEHOLDER_PREFIX`]`<hash>`. A writer replaces
-//! those placeholders with the addressing form of its own format and puts the
-//! result on disk:
+//! those placeholders with the addressing form of its own format and produces
+//! the complete artifact **in memory** as an [`Artifact`]:
 //!
 //! - `single-html` → `data:<mime>;base64,…` inside one `index.html`;
 //! - `html-dir` → `assets/<hash>.<ext>` next to `index.html`;
@@ -13,7 +14,10 @@
 //!   to `index.html`.
 //!
 //! Addressing is the only thing the formats differ in, so the writers stay
-//! thin and never duplicate rendering.
+//! thin and never duplicate rendering. What happens to the artifact next is
+//! the sink's job, not the writer's: [`write_site`] hands it to the disk sink
+//! ([`write_artifact`]), while the `--serve` mode hands it to the in-memory
+//! store the HTTP server answers from ([`crate::serve::MemoryStore`]).
 //!
 //! The placeholders only ever appear inside JSON — the payload that sits in
 //! the `<script type="application/json">` element, and the chunk files of the
@@ -27,6 +31,7 @@
 //! environment. Two builds of the same input therefore produce byte-identical
 //! artifacts.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::assets::{ASSET_PLACEHOLDER_PREFIX, Asset, AssetTable, HASH_HEX_LEN};
@@ -101,6 +106,97 @@ pub struct WriteReport {
     pub assets: usize,
 }
 
+/// The complete output of one write stage, held in memory.
+///
+/// The keys are artifact paths exactly as a URL addresses them: relative to
+/// the page, with literal `'/'` separators (`index.html`, `assets/<hash>.<ext>`,
+/// `pages/<id>.json`, `search.json`). This is the same shape the disk sink
+/// writes and the in-memory serve store indexes, so the writers never learn
+/// where their output goes.
+///
+/// The map is a [`BTreeMap`], so the iteration order is the lexicographic key
+/// order and entirely determined by the content — no discovery-order leak can
+/// reach the artifact.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Artifact {
+    files: BTreeMap<String, Vec<u8>>,
+    /// Number of unique resources the artifact addresses, as the writer that
+    /// produced it counted them: `single-html` inlines its assets as data
+    /// URIs (no `assets/` entries exist to count), the other two store one
+    /// file each — either way it is the number of distinct resources, not the
+    /// number of placeholder occurrences.
+    assets: usize,
+}
+
+impl Artifact {
+    /// An empty artifact.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Record how many unique resources the artifact addresses.
+    pub fn set_asset_count(&mut self, count: usize) {
+        self.assets = count;
+    }
+
+    /// Put `bytes` at `path`, replacing anything already there.
+    ///
+    /// The path is a URL path, never a host path: build it with `'/'`.
+    pub fn insert(&mut self, path: impl Into<String>, bytes: impl Into<Vec<u8>>) {
+        self.files.insert(path.into(), bytes.into());
+    }
+
+    /// The bytes at `path`, or `None` when the artifact does not carry it.
+    pub fn get(&self, path: &str) -> Option<&[u8]> {
+        self.files.get(path).map(Vec::as_slice)
+    }
+
+    /// Number of files the artifact carries.
+    pub fn len(&self) -> usize {
+        self.files.len()
+    }
+
+    /// Whether the artifact carries no file at all.
+    pub fn is_empty(&self) -> bool {
+        self.files.is_empty()
+    }
+
+    /// Every `(path, bytes)` pair, in lexicographic path order.
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &[u8])> {
+        self.files
+            .iter()
+            .map(|(path, bytes)| (path.as_str(), &bytes[..]))
+    }
+
+    /// Sum of the byte sizes of every file.
+    pub fn total_bytes(&self) -> u64 {
+        self.files.values().map(|bytes| bytes.len() as u64).sum()
+    }
+
+    /// Number of files the artifact stores in [`ASSETS_DIR_NAME`].
+    pub fn asset_count(&self) -> usize {
+        let prefix = format!("{ASSETS_DIR_NAME}/");
+        self.files
+            .keys()
+            .filter(|path| path.starts_with(&prefix))
+            .count()
+    }
+
+    /// The [`WriteReport`] this artifact produces under either sink.
+    pub fn report(&self) -> WriteReport {
+        WriteReport {
+            files: self.len(),
+            bytes: self.total_bytes(),
+            assets: self.assets,
+        }
+    }
+
+    /// Consume the artifact into the map the serve store indexes.
+    pub fn into_map(self) -> BTreeMap<String, Vec<u8>> {
+        self.files
+    }
+}
+
 /// One output format's writer.
 ///
 /// Implementations receive the whole [`SiteBuild`] rather than just the
@@ -110,20 +206,15 @@ pub trait SiteWriter {
     /// Format this writer produces.
     fn format(&self) -> OutputFormat;
 
-    /// Write the artifact into the already-prepared `out` directory.
-    ///
-    /// Directory creation and cleanup are [`write_site`]'s job, so an
-    /// implementation may assume `out` exists and is empty.
+    /// Produce the artifact of [`SiteWriter::format`] in memory.
     ///
     /// `rendered` is always the render of [`SiteWriter::format`]: the pipeline
     /// pairs them, so any other variant is an internal contract break and an
-    /// implementation fails rather than writing a mixed artifact.
-    fn write(
-        &self,
-        build: &SiteBuild,
-        rendered: &RenderedOutput,
-        out: &Path,
-    ) -> Result<WriteReport>;
+    /// implementation fails rather than producing a mixed artifact. The
+    /// returned artifact is complete — a sink that receives it writes it whole
+    /// or serves it whole, so an expansion failure can never leave a partial
+    /// output behind anywhere.
+    fn emit(&self, build: &SiteBuild, rendered: &RenderedOutput) -> Result<Artifact>;
 }
 
 /// Writer for `format`.
@@ -145,7 +236,9 @@ pub fn writer_for(format: OutputFormat) -> &'static dyn SiteWriter {
 
 /// Write `rendered` into `out` in `format`.
 ///
-/// `force` only relaxes the cleanup rule of [`prepare_output_dir`]; the guards
+/// This is the disk sink: the writer produces the artifact in memory
+/// ([`SiteWriter::emit`]) and [`write_artifact`] puts it on the disk. `force`
+/// only relaxes the cleanup rule of [`prepare_output_dir`]; the guards
 /// that keep the output directory away from the input tree live in
 /// [`crate::options::Options::validate`].
 pub fn write_site(
@@ -155,9 +248,52 @@ pub fn write_site(
     out: &Path,
     force: bool,
 ) -> Result<WriteReport> {
-    let writer = writer_for(format);
+    let artifact = writer_for(format).emit(build, rendered)?;
+    write_artifact(&artifact, out, force)
+}
+
+/// The disk sink: put a complete [`Artifact`] into the already-guarded `out`.
+///
+/// Directory creation and cleanup are [`prepare_output_dir`]'s job, so this
+/// may assume `out` exists and is empty. The files are written in the
+/// artifact's lexicographic path order with one deliberate exception:
+/// `index.html` is written last, because a page that appears mid-write would
+/// reference sibling files that are not on disk yet — `index.html` appearing
+/// means the build finished writing everything else.
+pub fn write_artifact(artifact: &Artifact, out: &Path, force: bool) -> Result<WriteReport> {
     prepare_output_dir(out, force)?;
-    writer.write(build, rendered, out)
+
+    for (path, bytes) in artifact.iter().filter(|(path, _)| *path != HTML_FILE_NAME) {
+        write_entry(out, path, bytes)?;
+    }
+    if let Some(bytes) = artifact.get(HTML_FILE_NAME) {
+        write_entry(out, HTML_FILE_NAME, bytes)?;
+    }
+
+    Ok(artifact.report())
+}
+
+/// Write one artifact entry to `out/path`, creating the parent directories.
+fn write_entry(out: &Path, path: &str, bytes: &[u8]) -> Result<()> {
+    let target = url_path_to_host(out, path);
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| io_error("create the output directory", parent, error))?;
+    }
+    std::fs::write(&target, bytes).map_err(|error| io_error("write the artifact", &target, error))
+}
+
+/// The host path of an artifact `path` (a `'/'`-separated URL path) inside `out`.
+///
+/// The path is split on the literal separator instead of being passed to
+/// `Path::join` as one string, so the path is built from real components and
+/// never depends on how the host filesystem treats `/` inside a segment.
+fn url_path_to_host(out: &Path, path: &str) -> PathBuf {
+    let mut target = out.to_path_buf();
+    for part in path.split('/') {
+        target.push(part);
+    }
+    target
 }
 
 /// Create `out` and make sure it is empty.

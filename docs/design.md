@@ -25,7 +25,10 @@ JSON payload embedded in the page.
 
 Nothing is resolved at run time across the boundary: the bundle knows its
 imports when it is built, and the payload is already on the page when the
-script runs. There is no server in either half.
+script runs. The artifact needs no server: the reader runs entirely in the
+page. `--serve` is a local preview host outside the artifact — it serves the
+in-memory pages layout, rebuilds on change and injects a reload script into
+the served bytes only, never into anything a plain build writes.
 
 ## 2. Pipeline
 
@@ -35,6 +38,12 @@ scan ──▶ parse ──▶ resolve ──▶ assemble ──▶ render ─�
  files    TOC +      rewriting,   (JSON)       page +     via
           highlight  asset bytes               chunks     SiteWriter
 ```
+
+Under `--serve` the loop closes: after `write` delivers the artifact to the
+in-memory serve sink, a change below the input folder (filtered, debounced)
+starts the whole pipeline again — `write ──▶ (serve: change → scan …)` — and a
+successful rebuild pushes one reload event to the connected pages. A failing
+rebuild keeps the previous artifact and sends nothing.
 
 `pipeline::run` owns the order and the side effects:
 
@@ -81,7 +90,14 @@ src/crypto.rs               the seal/open primitives: PBKDF2 key derivation and 
 src/encrypt.rs              the front-matter encrypt directive, password resolution, the sealing pass
 src/site.rs                 payload types and assembly
 src/render.rs               shell assembly (template, CSS, script, payload), size guard
-src/writers/                one writer per format plus the shared placeholder expansion
+src/writers/                one writer per format plus the shared placeholder expansion;
+                            emit produces the complete artifact in memory, the disk
+                            sink (write_artifact) or the serve sink consumes it
+src/serve/                  the --serve preview host: address parsing, the static
+                            HTTP server over the in-memory artifact, Range
+                            requests, and the reload injection plus SSE channel
+src/watch/                  the rebuild loop under --serve: the notify watcher,
+                            the event filter, the debounce window, Ctrl-C counting
 src/web/                    page template, stylesheet and the reader's ES modules
 build.rs                    bundles src/web/js/main.js with esbuild into OUT_DIR, stages
                             the default favicon (docs/logo.svg) into OUT_DIR, and embeds
@@ -231,14 +247,26 @@ one is stated as a contract rather than left to the implementation.
   sealing password, preferably through the `WIKICC_PASSWORD` variable; the
   password sources and the security notes live in `docs/encrypt.md`. `--jobs`
   caps the worker threads the parallel per-document passes run on — the count
-  is a throughput knob only, so it never changes the bytes.
+  is a throughput knob only, so it never changes the bytes. `--serve[=ADDR]`
+  exists only on the command line (the `--force` precedent): a configuration
+  that silently kept a process alive and opened a port would surprise every
+  reader of the folder. The value is a port on loopback (`9000`), a full
+  address (`0.0.0.0:9000`, `[::1]:9000`) or nothing (loopback, port 8321),
+  taken with `=` only; a value that cannot be parsed — a host name, an
+  out-of-range port — is a usage error. Serve implies watch implies live
+  reload, and it builds the pages layout in memory only, so `--format` and
+  `--out` are refused there.
 - **Exit codes.** `error` maps every failure to `0` (success, possibly with
   warnings), `1` (runtime failure, including `--strict` with warnings) or `2`
   (usage error, reported by `clap`). The mapping is centralised so a new stage
   cannot invent a code.
 - **Streams.** Diagnostics go to stderr, the summary line to stdout (unless
   `--quiet`). The summary names counts, output directory, format and elapsed
-  time — never a value that ends up inside an artifact.
+  time — never a value that ends up inside an artifact. Under `--serve` every
+  rebuild reports its diagnostics and summary the same way; the
+  `serving http://…/` URL line is always printed, `--quiet` or not, because it
+  is the one thing the user must know. A non-loopback address adds one stderr
+  note so an interface typed by mistake is visible.
 - **Testability.** Everything the run prints goes through a `std::io::Write`
   sink rather than `println!`, so wording, gate and `--quiet` are unit tested
   without spawning a process.
@@ -246,10 +274,15 @@ one is stated as a contract rather than left to the implementation.
   share the page and differ only in asset addressing, and the pages
   writer expands the same placeholders into its chunk files and its shell
   head. A writer receives the render of its own format and refuses any other.
-  The pages writer expands every chunk and the shell before it writes
-  anything, writes the shell page last, so the artifact never references a
-  file that is not on disk, and an asset-free or document-free site writes no
-  empty directory.
+  A writer produces the complete artifact **in memory** — an ordered map of
+  URL paths to bytes — and never touches the disk itself; what happens next
+  is the sink's job. The disk sink (`write_artifact`) prepares and guards the
+  output directory and writes the entries, `index.html` last, so the page
+  never references a file that is not on disk; the serve sink replaces the
+  in-memory table the HTTP server answers from, so `--serve` writes nothing
+  to disk at all — `--format` and `--out` are refused there, and the pages
+  layout is the only structure serve builds. An asset-free or document-free
+  site writes no empty directory.
 - **The payload version.** Every JSON surface the reader consumes — the
   embedded bundle, the pages manifest, the per-document chunks and the
   search corpus — leads with `"v": 1`, the payload format version, and the
@@ -421,7 +454,7 @@ architecture level the feature reduces to three facts:
 | Layer | Location | Tooling | Covers |
 | --- | --- | --- | --- |
 | Rust unit | `#[cfg(test)]` in each module | `cargo test --lib` | slugs, TOC, links, assets, highlighting, render, writers, options, pipeline, config, error mapping |
-| Rust integration | `tests/*.rs` | `assert_cmd`, `tempfile`, `predicates` | CLI, scan, config, encryption, markdown, writers, end to end, the esbuild launcher `build.rs` picks |
+| Rust integration | `tests/*.rs` | `assert_cmd`, `tempfile`, `predicates` | CLI, scan, config, encryption, markdown, writers, end to end, `serve.rs` (the HTTP surface: routing, Range, traversal, the SSE channel) and `watch.rs` (the rebuild loop: one edit one rebuild, the output directory silent, the failure matrix) — every wait bounded and every child killed on drop |
 | Front-end unit | `tests/js/*.test.js` | `node --test`, `node:assert` | router, search, lock, table model, graph layout, outline, preview, banner, inlined links, math policy |
 | Bridge | `tests/js_suite.rs` | `Command::new("node")` | runs the JS suite inside `cargo test` |
 
@@ -443,6 +476,7 @@ must all pass.
 | `file://` restrictions (CORS, module scripts) | a naive SPA would break | the shell formats inline the payload; the pages format requires an HTTP host and says so on a `file://` page |
 | Large media in memory | peak RAM during base64 encoding | single-pass placeholder expansion into one reused buffer, so peak memory is the page plus one asset |
 | Raw HTML passthrough | XSS if untrusted Markdown is compiled | documented as trusted-input behaviour; no sanitizer |
-| No incremental build | full rebuild on every run | acceptable at folder scale; the artifacts are deterministic |
+| No incremental build | full rebuild on every trigger; incremental compilation is out of scope | acceptable at folder scale; the watch reuses the plain build, so a served rebuild is an ordinary build |
+| The reload script is served, never written | live reload must not leak into the artifact | injection happens only in the served bytes; the artifact of a plain build is byte-identical |
 | The Windows icon is a derived asset | `docs/logo.svg` and `docs/logo.ico` can drift apart | the icon is rendered from the source and committed, and `tools/make-icon.mjs` packs it deterministically; regenerating it after a design change is a documented manual step |
 | The default favicon is the embedded `docs/logo.svg` | a changed logo changes the favicon hash of every build | the staged copy is LF-normalized, so the bytes — and the hash — depend only on the committed source, never on the checkout |

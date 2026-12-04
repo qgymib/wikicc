@@ -35,8 +35,10 @@ pub mod pipeline;
 pub mod render;
 pub mod scan;
 pub mod selective;
+pub mod serve;
 pub mod site;
 pub mod tui;
+pub mod watch;
 pub mod writers;
 
 pub use assets::{ASSET_PLACEHOLDER_PREFIX, Asset, AssetTable, asset_hash, mime_for};
@@ -67,6 +69,7 @@ pub use writers::html_dir::HtmlDirWriter;
 pub use writers::pages::PagesWriter;
 pub use writers::single_html::{SingleHtmlWriter, data_uri};
 pub use writers::{
-    ASSETS_DIR_NAME, BUILD_MARKERS, HTML_FILE_NAME, SiteWriter, WriteReport, asset_file_name,
-    asset_relative_path, expand_placeholders, prepare_output_dir, write_site, writer_for,
+    ASSETS_DIR_NAME, Artifact, BUILD_MARKERS, HTML_FILE_NAME, SiteWriter, WriteReport,
+    asset_file_name, asset_relative_path, expand_placeholders, prepare_output_dir, write_artifact,
+    write_site, writer_for,
 };

@@ -1,11 +1,14 @@
 //! Integration tests for the CLI surface: help and version text, exit codes and
 //! the resolved output directory reported on stdout.
 
+use std::io::BufRead;
 use std::path::Path;
 
 use assert_cmd::Command;
+use assert_cmd::cargo::cargo_bin;
 use predicates::prelude::*;
 use tempfile::TempDir;
+use wikicc::serve::reload::inject_reload;
 
 /// The compiled `wikicc` binary.
 fn wikicc() -> Command {
@@ -45,6 +48,7 @@ fn help_lists_documented_options() {
         "--language",
         "--force",
         "--quiet",
+        "--serve",
     ] {
         assert!(
             stdout.contains(expected),
@@ -92,6 +96,7 @@ fn help_output_is_pinned_byte_for_byte() {
         "  -q, --quiet                Suppress the summary line",
         "      --init-config [<DIR>]  Write a default `.wikicc.json` into DIR [default: the current directory] and exit",
         "      --interactive          Open the interactive editor: review the settings and pick the documents to export before the build runs",
+        "      --serve[=<ADDR>]       Build in memory, then serve on ADDR (a port or IP:PORT) and rebuild on every change",
         "  -h, --help                 Print help",
         "  -V, --version              Print version",
     ]
@@ -925,4 +930,202 @@ fn an_unknown_wikicc_variable_is_ignored() {
         .assert()
         .success()
         .stderr(predicate::str::is_empty());
+}
+
+#[test]
+fn serve_and_init_config_are_mutually_exclusive() {
+    wikicc()
+        .arg("--serve")
+        .arg("--init-config")
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("cannot be used with"));
+}
+
+/// `--serve` serves the pages layout from memory, so a plain `pages` build is
+/// the disk reference every served byte must match — and nothing may be
+/// written while serving.
+#[test]
+fn a_serve_build_serves_the_same_bytes_as_a_plain_pages_build() {
+    use std::io::{Read, Write};
+    use std::net::TcpStream;
+
+    let dir = fixture();
+    let plain = dir.path().join("plain");
+
+    wikicc()
+        .arg(dir.path())
+        .args(["--format", "pages", "--out", &path_string(&plain)])
+        .assert()
+        .success();
+
+    // `--serve` keeps the process alive after the build; the artifact is
+    // complete once the serving line is out, so wait (bounded) for it and
+    // then stop the process.
+    let mut command = std::process::Command::new(cargo_bin("wikicc"));
+    command
+        .arg(dir.path())
+        .arg("--serve=127.0.0.1:0")
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let mut child = command.spawn().expect("wikicc should start");
+    let stdout = child.stdout.take().expect("stdout is piped");
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let lines = std::io::BufReader::new(stdout);
+        for line in lines.lines().map_while(Result::ok) {
+            if let Some(rest) = line.strip_prefix("serving ") {
+                let url = rest.split_whitespace().next().expect("a URL");
+                let _ = sender.send(url.to_string());
+                break;
+            }
+        }
+    });
+    let url = receiver
+        .recv_timeout(std::time::Duration::from_secs(30))
+        .expect("the serving line should arrive before the deadline");
+    let authority = url
+        .trim_start_matches("http://")
+        .trim_end_matches('/')
+        .to_string();
+
+    /// One raw HTTP GET of `path`; returns the body bytes.
+    fn fetch(authority: &str, path: &str) -> Vec<u8> {
+        let mut stream = TcpStream::connect(authority).expect("the server should accept");
+        stream
+            .set_read_timeout(Some(std::time::Duration::from_secs(10)))
+            .expect("read timeout");
+        stream
+            .write_all(
+                format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+                    .as_bytes(),
+            )
+            .expect("the request should be sent");
+
+        let mut raw = Vec::new();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while std::time::Instant::now() < deadline {
+            let mut chunk = [0u8; 8192];
+            match stream.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(read) => raw.extend_from_slice(&chunk[..read]),
+                Err(_) => break,
+            }
+        }
+        let separator = raw
+            .windows(4)
+            .position(|window| window == b"\r\n\r\n")
+            .expect("a HTTP head separator");
+        raw[separator + 4..].to_vec()
+    }
+
+    // Every file the disk artifact carries must be byte-identical over HTTP.
+    let mut count = 0;
+    for entry in walkdir::WalkDir::new(&plain) {
+        let entry = entry.expect("walk the plain artifact");
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        let relative = entry
+            .path()
+            .strip_prefix(&plain)
+            .expect("inside the plain artifact")
+            .to_string_lossy()
+            .replace('\\', "/");
+        let path = format!("/{relative}");
+        let disk = std::fs::read(entry.path()).expect("the plain artifact file");
+        let served = fetch(&authority, &path);
+        if relative == "index.html" {
+            // The shell alone is served with the live-reload script injected;
+            // the artifact bytes themselves never carry it (R9, Phase 5).
+            let disk_text = String::from_utf8(disk).expect("the shell is utf-8");
+            assert_eq!(
+                served,
+                inject_reload(&disk_text).into_bytes(),
+                "`--serve` must serve the shell plus the injected script only: {path}"
+            );
+        } else {
+            assert_eq!(
+                served, disk,
+                "`--serve` must serve the exact bytes of a plain pages build: {path}"
+            );
+        }
+        count += 1;
+    }
+    assert!(
+        count >= 3,
+        "the artifact should carry several files: {count}"
+    );
+
+    let _ = child.kill();
+    let _ = child.wait();
+
+    assert!(
+        !dir.path().join("dist").exists(),
+        "serve mode must not create the default output directory"
+    );
+}
+
+/// `--serve` and `--format` are contradictions: serving has no output format.
+#[test]
+fn serve_and_format_are_mutually_exclusive() {
+    let dir = fixture();
+
+    wikicc()
+        .arg(dir.path())
+        .args(["--serve", "--format", "pages"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains(
+            "'format' cannot be combined with --serve",
+        ));
+}
+
+/// The mutual exclusion holds whatever source names the setting: the
+/// configuration file too.
+#[test]
+fn a_configured_format_conflicts_with_serve() {
+    let dir = fixture();
+    std::fs::write(dir.path().join(".wikicc.json"), r#"{"format": "pages"}"#)
+        .expect("write config");
+
+    wikicc()
+        .arg(dir.path())
+        .arg("--serve")
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains(
+            "'format' cannot be combined with --serve",
+        ));
+}
+
+/// `--serve` and `--out` are contradictions: serving writes nothing to disk.
+#[test]
+fn serve_and_out_are_mutually_exclusive() {
+    let dir = fixture();
+
+    wikicc()
+        .arg(dir.path())
+        .args(["--serve", "--out", "dist"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains(
+            "'out' cannot be combined with --serve",
+        ));
+}
+
+/// The `out` mutual exclusion holds for the environment source too.
+#[test]
+fn an_environment_out_conflicts_with_serve() {
+    let dir = fixture();
+
+    wikicc()
+        .arg(dir.path())
+        .arg("--serve")
+        .env("WIKICC_OUT", "elsewhere")
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains(
+            "'out' cannot be combined with --serve",
+        ));
 }

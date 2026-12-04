@@ -39,6 +39,9 @@ rand_core = "0.10"
 getrandom = { version = "0.4", features = ["sys_rng"] }
 ratatui = { version = "0.30.2", features = ["all-widgets"] }
 crossterm = "0.29.0"
+tiny_http = "0.12"
+ctrlc = "3"
+notify = "9.0.0"
 
 [dev-dependencies]
 assert_cmd = "2"

@@ -14,8 +14,6 @@
 //! which is the right trade for media files that can be tens of megabytes. The
 //! output page is the dominant allocation either way.
 
-use std::path::Path;
-
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 
@@ -25,7 +23,7 @@ use crate::options::OutputFormat;
 use crate::render::RenderedOutput;
 use crate::site::SiteBuild;
 
-use super::{HTML_FILE_NAME, SiteWriter, WriteReport, expand_placeholders};
+use super::{Artifact, HTML_FILE_NAME, SiteWriter, expand_placeholders};
 
 /// Writer for [`OutputFormat::SingleHtml`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -36,12 +34,7 @@ impl SiteWriter for SingleHtmlWriter {
         OutputFormat::SingleHtml
     }
 
-    fn write(
-        &self,
-        build: &SiteBuild,
-        rendered: &RenderedOutput,
-        out: &Path,
-    ) -> Result<WriteReport> {
+    fn emit(&self, build: &SiteBuild, rendered: &RenderedOutput) -> Result<Artifact> {
         let page = match rendered {
             RenderedOutput::Page(page) => page,
             _ => {
@@ -56,19 +49,13 @@ impl SiteWriter for SingleHtmlWriter {
             write_data_uri(asset, sink, &mut scratch)
         })?;
 
-        let path = out.join(HTML_FILE_NAME);
-        // `as_bytes()` writes the page as UTF-8 without a BOM, which is the
-        // encoding the document declares in its `<meta charset="utf-8">`.
-        std::fs::write(&path, html.as_bytes())
-            .map_err(|error| Error::Write(format!("{}: {error}", path.display())))?;
+        let mut artifact = Artifact::new();
+        artifact.set_asset_count(build.assets.len());
+        // The page is stored as UTF-8 without a BOM, which is the encoding
+        // the document declares in its `<meta charset="utf-8">`.
+        artifact.insert(HTML_FILE_NAME, html.into_bytes());
 
-        Ok(WriteReport {
-            files: 1,
-            bytes: html.len() as u64,
-            // A registered asset is always referenced by at least one document,
-            // so the table size is the number of distinct resources inlined.
-            assets: build.assets.len(),
-        })
+        Ok(artifact)
     }
 }
 
@@ -119,7 +106,7 @@ pub fn write_data_uri(asset: &Asset, out: &mut String, scratch: &mut Vec<u8>) ->
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
+    use std::path::Path;
 
     use super::*;
     use crate::assets::AssetTable;
@@ -234,78 +221,68 @@ mod tests {
 
     #[test]
     fn the_writer_inlines_every_placeholder_into_one_file() {
-        let dir = tempfile::tempdir().expect("temp dir");
         let (build, hash) = build_with("logo.svg", b"<svg/>");
         let rendered = page(format!(
             "<html><body><img src=\"wikicc-asset:{hash}\"><img src=\"wikicc-asset:{hash}\"></body></html>"
         ));
 
-        let report = SingleHtmlWriter
-            .write(&build, &rendered, dir.path())
-            .expect("write");
+        let artifact = SingleHtmlWriter.emit(&build, &rendered).expect("emit");
 
-        let html = fs::read_to_string(dir.path().join(HTML_FILE_NAME)).expect("index.html");
+        let html = String::from_utf8(artifact.get(HTML_FILE_NAME).expect("index.html").to_vec())
+            .expect("utf-8 page");
         assert_eq!(
             html,
             "<html><body><img src=\"data:image/svg+xml;base64,PHN2Zy8+\">\
              <img src=\"data:image/svg+xml;base64,PHN2Zy8+\"></body></html>"
         );
         assert!(!html.contains("wikicc-asset:"));
+        assert_eq!(artifact.len(), 1);
+        let report = artifact.report();
         assert_eq!(report.files, 1);
         assert_eq!(report.bytes, html.len() as u64);
-        assert_eq!(report.assets, 1);
+        assert_eq!(report.assets, 1, "the report counts the inlined resources");
     }
 
     #[test]
-    fn a_page_without_assets_is_written_verbatim() {
-        let dir = tempfile::tempdir().expect("temp dir");
+    fn a_page_without_assets_is_returned_verbatim() {
         let (build, _) = build_with("logo.svg", b"<svg/>");
         let rendered = page("<html></html>");
 
-        let report = SingleHtmlWriter
-            .write(&build, &rendered, dir.path())
-            .expect("write");
+        let artifact = SingleHtmlWriter.emit(&build, &rendered).expect("emit");
 
         assert_eq!(
-            fs::read_to_string(dir.path().join(HTML_FILE_NAME)).expect("index.html"),
-            "<html></html>"
+            artifact.get(HTML_FILE_NAME).expect("index.html"),
+            b"<html></html>"
         );
-        assert_eq!(report.bytes, 13);
+        assert_eq!(artifact.total_bytes(), 13);
     }
 
     #[test]
-    fn an_unknown_placeholder_fails_before_anything_is_written() {
-        let dir = tempfile::tempdir().expect("temp dir");
+    fn an_unknown_placeholder_fails_the_emit() {
         let (build, _) = build_with("logo.svg", b"<svg/>");
         let rendered = page("<img src=\"wikicc-asset:0000000000000000\">");
 
         let error = SingleHtmlWriter
-            .write(&build, &rendered, dir.path())
+            .emit(&build, &rendered)
             .expect_err("unknown placeholder");
 
         assert!(
             error.to_string().contains("unknown asset placeholder"),
             "unexpected message: {error}"
         );
-        assert!(
-            !dir.path().join(HTML_FILE_NAME).exists(),
-            "a failed expansion must not leave a partial artifact"
-        );
     }
 
     #[test]
-    fn the_written_file_is_utf8_without_a_bom() {
-        let dir = tempfile::tempdir().expect("temp dir");
+    fn the_page_is_utf8_without_a_bom() {
         let (build, _) = build_with("logo.svg", b"<svg/>");
         let rendered = page("<p>说明</p>");
 
-        SingleHtmlWriter
-            .write(&build, &rendered, dir.path())
-            .expect("write");
+        let artifact = SingleHtmlWriter.emit(&build, &rendered).expect("emit");
 
-        let bytes = fs::read(dir.path().join(HTML_FILE_NAME)).expect("index.html");
-        assert_eq!(bytes, "<p>说明</p>".as_bytes());
-        assert_ne!(bytes.get(..3), Some(&b"\xEF\xBB\xBF"[..]));
+        assert_eq!(
+            artifact.get(HTML_FILE_NAME).expect("index.html"),
+            "<p>说明</p>".as_bytes()
+        );
     }
 
     #[test]
@@ -314,8 +291,7 @@ mod tests {
     }
 
     #[test]
-    fn a_pages_render_is_refused_instead_of_written() {
-        let dir = tempfile::tempdir().expect("temp dir");
+    fn a_pages_render_is_refused_instead_of_emitted() {
         let (build, _) = build_with("logo.svg", b"<svg/>");
         let rendered = RenderedOutput::Pages(crate::render::RenderedPages {
             shell: RenderedSite {
@@ -326,16 +302,12 @@ mod tests {
         });
 
         let error = SingleHtmlWriter
-            .write(&build, &rendered, dir.path())
+            .emit(&build, &rendered)
             .expect_err("mismatched render");
 
         assert!(
             error.to_string().contains("pages render"),
             "unexpected message: {error}"
-        );
-        assert!(
-            !dir.path().join(HTML_FILE_NAME).exists(),
-            "a mismatched render must not leave an artifact"
         );
     }
 }
