@@ -61,7 +61,7 @@
  * hangs from, so a long list scrolls with the arrows instead of leaving the
  * selection out of view.
  */
-import { ELLIPSIS } from "./search.js";
+import { ELLIPSIS, SEARCH_FIELDS } from "./search.js";
 import { t } from "./i18n.js";
 
 /** Class of the panel root. */
@@ -139,6 +139,33 @@ export var MODE_LOCAL_TITLE = "Search every document";
 /** Accessible name of the scope button while the search reads the whole site. */
 export var MODE_GLOBAL_TITLE = "Search only this document";
 
+/** Class of the button that opens the field-scope dropdown. */
+export var FIELDS_CLASS = "search-fields";
+
+/** Class of the field-scope dropdown itself. */
+export var FIELDS_MENU_CLASS = "search-fields-menu";
+
+/** Class of one field toggle inside the dropdown. */
+export var FIELD_ITEM_CLASS = "search-fields-item";
+
+/** Class of the dropdown's one-step reset: every field back in the scope. */
+export var FIELDS_CLEAR_CLASS = "search-fields-clear";
+
+/**
+ * The fields the reader can narrow the search to, in dropdown order.
+ *
+ * The order mirrors `SEARCH_FIELDS` in the engine, so a scope the reader
+ * builds here reads the same list the engine narrows to.
+ */
+export var FIELD_OPTIONS = [
+  { field: "title", key: "search.fieldTitle" },
+  { field: "categories", key: "search.fieldCategories" },
+  { field: "tags", key: "search.fieldTags" },
+  { field: "text", key: "search.fieldText" },
+  { field: "headings", key: "search.fieldHeadings" },
+  { field: "description", key: "search.fieldDescription" },
+];
+
 /**
  * Shown in the middle of the list while it has no rows to show.
  *
@@ -212,7 +239,7 @@ export function markNode(text) {
  * the composer's hand-over: a link in the previewed document is a route.
  *
  * Returns `{ open, close, toggle, isOpen, query, setResults, setLoading, mode,
- * input, preview, build, dispose }`, where `setResults` draws what `onQuery`
+ * fields, input, preview, build, dispose }`, where `setResults` draws what `onQuery`
  * was answered with and `build` puts the shell up — the composer calls it once
  * the preview is wired, which is what keeps "created, therefore built" true.
  * Every method is a no-op when the page has no container, so a shell without a
@@ -237,10 +264,25 @@ export function createSearchPanel(options) {
   var preview = null;
   var clearButton = null;
   var modeButton = null;
+  var fieldsButton = null;
+  var fieldsMenu = null;
   var timer = 0;
+
+  /** The toggles the dropdown built, so a change syncs them without a walk. */
+  var fieldItemNodes = [];
 
   /** The scope in force: the document being read, or the whole site. */
   var mode = DEFAULT_MODE;
+
+  /** Whether the field-scope dropdown is on screen. */
+  var fieldsOpen = false;
+
+  /**
+   * The fields the search reads: a subset of `SEARCH_FIELDS`, starting —
+   * like every scope — at all of them, which is the search the reader
+   * already knew.
+   */
+  var selectedFields = SEARCH_FIELDS.slice();
 
   /** The entries on screen, in the engine's order. */
   var entries = [];
@@ -324,16 +366,45 @@ export function createSearchPanel(options) {
 
     // The scope button sits at the field's right edge, past the clear button:
     // the two are both field furniture, and the reader reaching for either is
-    // still reaching for the field.
+    // still reaching for the field. The field-scope button stands to its left,
+    // because narrowing *what* is searched is a rarer question than *where*.
     modeButton = document.createElement("button");
     modeButton.className = MODE_CLASS;
     modeButton.setAttribute("type", "button");
     modeButton.addEventListener("click", onModeClick);
     syncModeButton();
 
+    fieldsButton = document.createElement("button");
+    fieldsButton.className = FIELDS_CLASS;
+    fieldsButton.setAttribute("type", "button");
+    fieldsButton.setAttribute("aria-haspopup", "true");
+    fieldsButton.setAttribute("aria-expanded", "false");
+    // The button is a picture, not a word: a funnel is what every filtering
+    // control a reader has met already looks like, and the field's edge is no
+    // place for a third label to compete with the query. The name lives in
+    // the accessible label and the tooltip instead.
+    fieldsButton.setAttribute("aria-label", t("search.fieldsTitle"));
+    fieldsButton.setAttribute("title", t("search.fieldsTitle"));
+    fieldsButton.appendChild(funnelIcon());
+    fieldsButton.addEventListener("click", onFieldsClick);
+
+    fieldsMenu = document.createElement("div");
+    fieldsMenu.className = FIELDS_MENU_CLASS;
+    fieldsMenu.setAttribute("role", "menu");
+    fieldsMenu.setAttribute("aria-label", t("search.fieldsTitle"));
+    fieldsMenu.hidden = true;
+    FIELD_OPTIONS.forEach(function (option) {
+      fieldsMenu.appendChild(fieldItem(option));
+    });
+    // The clear sits under the toggles it empties — a button of its own, not
+    // a row dressed like one of them.
+    fieldsMenu.appendChild(fieldsClearItem());
+
     field.appendChild(icon);
     field.appendChild(input);
     field.appendChild(clearButton);
+    field.appendChild(fieldsMenu);
+    field.appendChild(fieldsButton);
     field.appendChild(modeButton);
 
     results = document.createElement("div");
@@ -412,15 +483,25 @@ export function createSearchPanel(options) {
 
   /** A press outside the panel closes it; one inside it is used by the panel. */
   function onPointerDown(event) {
-    if (
-      !open ||
-      contains(event && event.target) ||
-      insideToggle(event && event.target)
-    ) {
+    if (!open) {
       return;
     }
 
-    closePanel();
+    var target = event && event.target;
+    if (insideToggle(target)) {
+      return;
+    }
+    if (!contains(target)) {
+      closePanel();
+      return;
+    }
+
+    // A press outside the dropdown closes the dropdown itself — but not the
+    // panel, whose press it is not — so the scope is reachable without the
+    // whole dialog going away under the reader's hand.
+    if (fieldsOpen && target !== fieldsButton && !fieldsMenu.contains(target)) {
+      closeFieldsMenu();
+    }
   }
 
   function onInput() {
@@ -521,6 +602,152 @@ export function createSearchPanel(options) {
     }
   }
 
+  /** One toggle of the field-scope dropdown: the field's name and its state. */
+  function fieldItem(option) {
+    var item = document.createElement("button");
+    item.className = FIELD_ITEM_CLASS;
+    item.setAttribute("type", "button");
+    item.setAttribute("role", "menuitemcheckbox");
+    item.setAttribute("data-field", option.field);
+    item.addEventListener("click", function (event) {
+      if (event && typeof event.preventDefault === "function") {
+        event.preventDefault();
+      }
+      toggleField(option.field);
+    });
+
+    var label = document.createElement("span");
+    label.textContent = t(option.key);
+    item.appendChild(label);
+
+    fieldItemNodes.push(item);
+    syncFieldItem(item);
+    return item;
+  }
+
+  /**
+   * The dropdown's one-step clear: every field out of the scope.
+   *
+   * Unchecking fields one by one is the slow way to an empty scope, and the
+   * reader who narrowed it far is the one likeliest to want out. One press
+   * does it — and an empty scope means what it says: no field is read, so
+   * nothing is found, until a field comes back on.
+   */
+  function fieldsClearItem() {
+    var item = document.createElement("button");
+    item.className = FIELDS_CLEAR_CLASS;
+    item.setAttribute("type", "button");
+    item.setAttribute("role", "menuitem");
+    item.textContent = t("search.fieldsClear");
+    item.setAttribute("title", t("search.fieldsClearTitle"));
+    item.addEventListener("click", function (event) {
+      if (event && typeof event.preventDefault === "function") {
+        event.preventDefault();
+      }
+      clearFields();
+    });
+    return item;
+  }
+
+  /** Take every field out of the scope and ask again at once. */
+  function clearFields() {
+    selectedFields = [];
+    fieldItemNodes.forEach(syncFieldItem);
+    clearTimer();
+    ask();
+  }
+
+  /** The funnel the field-scope button wears instead of a word. */
+  function funnelIcon() {
+    var icon = document.createElementNS
+      ? document.createElementNS("http://www.w3.org/2000/svg", "svg")
+      : document.createElement("svg");
+    icon.setAttribute("class", "search-fields-icon");
+    icon.setAttribute("viewBox", "0 0 24 24");
+    icon.setAttribute("aria-hidden", "true");
+    var shape = document.createElementNS
+      ? document.createElementNS("http://www.w3.org/2000/svg", "polygon")
+      : document.createElement("polygon");
+    shape.setAttribute("points", "22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3");
+    icon.appendChild(shape);
+    return icon;
+  }
+
+  /** Carry one toggle's state onto its node. */
+  function syncFieldItem(item) {
+    var on = selectedFields.indexOf(item.getAttribute("data-field")) !== -1;
+    item.setAttribute("aria-checked", on ? "true" : "false");
+  }
+
+  /** Carry the dropdown's state onto the button that opens it. */
+  function syncFieldsButton() {
+    if (!fieldsButton) {
+      return;
+    }
+
+    fieldsButton.setAttribute("aria-expanded", fieldsOpen ? "true" : "false");
+  }
+
+  /**
+   * Open or close the field-scope dropdown.
+   *
+   * The press left the focus on the button, and the keys that answer the list
+   * are bound to the field: a reader who narrowed the scope is still
+   * searching, so the field takes the focus back — the same return the scope
+   * switch makes.
+   */
+  function onFieldsClick(event) {
+    if (event && typeof event.preventDefault === "function") {
+      event.preventDefault();
+    }
+
+    fieldsOpen = !fieldsOpen;
+    syncFieldsButton();
+    if (fieldsMenu) {
+      fieldsMenu.hidden = !fieldsOpen;
+    }
+    if (!fieldsOpen && input) {
+      input.focus();
+    }
+  }
+
+  /** Take the dropdown away, leaving the field itself alone. */
+  function closeFieldsMenu() {
+    if (!fieldsOpen) {
+      return;
+    }
+
+    fieldsOpen = false;
+    syncFieldsButton();
+    if (fieldsMenu) {
+      fieldsMenu.hidden = true;
+    }
+  }
+
+  /**
+   * Switch `field` in or out of the scope and ask again at once.
+   *
+   * Every field can go, the last one included: an empty scope is the honest
+   * answer to "search none of these", and the clear button reaches the same
+   * place in one press. A pending debounce from before is cancelled, the
+   * query it would settle being the old scope's.
+   */
+  function toggleField(field) {
+    var at = selectedFields.indexOf(field);
+    if (at === -1) {
+      selectedFields.push(field);
+    } else {
+      selectedFields.splice(at, 1);
+    }
+
+    if (fieldsMenu) {
+      fieldItemNodes.forEach(syncFieldItem);
+    }
+
+    clearTimer();
+    ask();
+  }
+
   function onKeyDown(event) {
     if (!event || typeof event.key !== "string") {
       return;
@@ -528,6 +755,12 @@ export function createSearchPanel(options) {
 
     if (event.key === "Escape") {
       stopEvent(event);
+      // The dropdown is the nearer layer: its Escape belongs to it, and the
+      // panel's to the next press.
+      if (fieldsOpen) {
+        closeFieldsMenu();
+        return;
+      }
       closePanel();
       return;
     }
@@ -806,6 +1039,7 @@ export function createSearchPanel(options) {
     clearTimer();
     open = false;
     setToggleExpanded(false);
+    closeFieldsMenu();
 
     if (input) {
       input.value = "";
@@ -863,10 +1097,15 @@ export function createSearchPanel(options) {
     preview = null;
     clearButton = null;
     modeButton = null;
+    fieldsButton = null;
+    fieldsMenu = null;
+    fieldItemNodes = [];
     rows = [];
     entries = [];
     selected = null;
     mode = DEFAULT_MODE;
+    fieldsOpen = false;
+    selectedFields = SEARCH_FIELDS.slice();
     open = false;
   }
 
@@ -908,6 +1147,16 @@ export function createSearchPanel(options) {
     /** The scope in force, for a caller that describes it elsewhere. */
     mode: function () {
       return mode;
+    },
+    /**
+     * The fields the search reads, for the caller that asks the engine.
+     *
+     * The full set is handed back as the full set: the engine treats a
+     * complete list as an unrestricted search, so the panel does not have to
+     * keep the distinction alive.
+     */
+    fields: function () {
+      return selectedFields.slice();
     },
     /** The element the reader types in, for a caller that has to focus it. */
     input: function () {

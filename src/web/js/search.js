@@ -10,9 +10,9 @@
  *   spaces and punctuation and would index a whole Chinese paragraph as one
  *   token, while a word-level split cannot keep a queried phrase intact: the
  *   pairs make `combineWith: "AND"` mean "these characters sit together";
- * - the field set (`title`, `headings`, `description`, `text`) and their
- *   weights, so a title hit outranks a heading or description hit, which
- *   outranks a body hit;
+ * - the field set (`title`, `categories`, `tags`, `text`, `headings`,
+ *   `description`) and their weights, so a title hit outranks a heading or
+ *   description hit, which outranks a body hit;
  * - `combineWith: "AND"`, so every word of a multi-word query has to match.
  *
  * Alongside the index it owns the *context* of a hit: `matchSnippet` cuts the
@@ -153,7 +153,7 @@ export function headingsText(toc) {
 export function createSearch(docs) {
   var index = new MiniSearch({
     idField: "id",
-    fields: ["title", "headings", "description", "text"],
+    fields: ["title", "headings", "description", "text", "tags", "categories"],
     storeFields: ["id"],
     tokenize: tokenize,
     searchOptions: {
@@ -171,16 +171,46 @@ export function createSearch(docs) {
 /**
  * Ids matching `query`, best match first.
  *
+ * `fields` narrows the query to some of the indexed fields — the reader's
+ * field scope — and is absent or holds every indexed field for an unrestricted
+ * search, which is what every caller that never heard of scopes already
+ * expects. An array that names nothing is the other extreme the panel can
+ * reach by unchecking every field: a scope that reads no field at all finds
+ * nothing, honestly, rather than quietly searching everything the reader
+ * just switched off.
+ *
  * Returns `null` for an empty query, which the caller reads as "no filter"
  * rather than "nothing matches".
  */
-export function search(index, query) {
+export var SEARCH_FIELDS = [
+  "title",
+  "categories",
+  "tags",
+  "text",
+  "headings",
+  "description",
+];
+
+export function search(index, query, fields) {
   var value = String(query === null || query === undefined ? "" : query).trim();
   if (!value) {
     return null;
   }
 
-  return index.search(value).map(function (result) {
+  var options;
+  if (Array.isArray(fields)) {
+    var names = fields.filter(function (field) {
+      return SEARCH_FIELDS.indexOf(field) !== -1;
+    });
+    if (!names.length) {
+      return [];
+    }
+    if (names.length < SEARCH_FIELDS.length) {
+      options = { fields: names };
+    }
+  }
+
+  return index.search(value, options).map(function (result) {
     return result.id;
   });
 }
@@ -708,6 +738,8 @@ export function recordOf(doc) {
     description: descriptionOf(doc),
     headings: headingsOf(doc),
     text: doc.text || "",
+    tags: Array.isArray(doc && doc.tags) ? doc.tags : [],
+    categories: Array.isArray(doc && doc.categories) ? doc.categories : [],
   };
 }
 
@@ -729,10 +761,30 @@ export function recordOf(doc) {
  * text. A document with no hit in its body but one in its title, outline or
  * description is still listed once, as `hit: -1` — no body occurrence to
  * scroll to — with a context cut from the description where the document
- * declares one, from the outline otherwise, or a `null` snippet when only the
- * title matched and the caller shows the path instead.
+ * declares one, from the outline otherwise, and from the title itself when
+ * that is all that matched: a row that quotes nothing reads as no result.
+ *
+ * `options.fields` is the field scope the query was asked under, and the
+ * enumeration reads nothing the scope switched off: without `text` in the
+ * scope the body is never scanned — a document the title found lists once,
+ * whatever the body holds, for a row that quotes the body would read as the
+ * content having matched when the reader asked for titles alone — and the
+ * fallback context is cut from whichever of description, outline and title
+ * the scope still reads. A row that can quote nothing reads as no result at
+ * all, so the title itself is the last resort: the row names the words the
+ * reader typed where they matched. An absent scope is the unrestricted
+ * search every existing caller expects, and reads everything.
  */
 export function occurrences(docs, ids, query, options) {
+  var scope = (options && options.fields) || null;
+  var reads = function (field) {
+    return !scope || scope.indexOf(field) !== -1;
+  };
+  var readBody = reads("text");
+  var readDescription = reads("description");
+  var readHeadings = reads("headings");
+  var readTitle = reads("title");
+
   var byId = new Map();
   (docs || []).forEach(function (doc) {
     byId.set(doc.id, doc);
@@ -747,20 +799,26 @@ export function occurrences(docs, ids, query, options) {
     }
 
     var body = String(doc.text || "");
-    var ranges = matchRanges(body, query);
+    var ranges = readBody ? matchRanges(body, query) : [];
     if (!ranges.length) {
       // The description and the outline are both part of what the engine
       // indexes, so a hit there is a hit worth showing; the description is
       // searched first, because a summary written for the reader says more
       // than a list of headings, and the outline answers for the documents
-      // that declare no description.
+      // that declare no description. The title is the last resort: a row
+      // that quotes nothing reads as no result, and the words the reader
+      // typed are exactly where the title matched. Whichever field the
+      // scope switched off is never quoted.
       entries.push({
         id: doc.id,
         title: doc.title || doc.id,
         path: doc.id,
         snippet:
-          matchSnippet(descriptionOf(doc), query, options) ||
-          matchSnippet(headingsOf(doc), query, options),
+          (readDescription &&
+            matchSnippet(descriptionOf(doc), query, options)) ||
+          (readHeadings && matchSnippet(headingsOf(doc), query, options)) ||
+          (readTitle && matchSnippet(doc.title || "", query, options)) ||
+          null,
         hit: -1,
       });
       return;

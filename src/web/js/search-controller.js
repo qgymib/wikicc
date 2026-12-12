@@ -206,7 +206,7 @@ export function createSearchController(deps) {
   function markLocked(entries) {
     return entries.map(function (entry) {
       return store.isEncrypted(entry.id)
-        ? Object.assign({}, entry, { locked: true })
+        ? Object.assign({}, entry, { locked: true, snippet: null })
         : entry;
     });
   }
@@ -228,20 +228,28 @@ export function createSearchController(deps) {
     // read off the panel on every query, so a resize or a typeface change
     // follows on the next answer. No budget keeps the engine's default.
     var tailUnits = snippetTailUnits();
-    var cuts = tailUnits ? { tailUnits: tailUnits } : undefined;
+    // The field scope rides with the same options the occurrences are cut
+    // under: the rows must quote nothing the scope switched off, or a
+    // title-only search would still fill its rows with body passages.
+    var cuts = tailUnits ? { tailUnits: tailUnits } : {};
+    var fields = typeof view.fields === "function" ? view.fields() : null;
+    if (fields) {
+      cuts.fields = fields;
+    }
+    var options = Object.keys(cuts).length ? cuts : undefined;
 
     if (mode === SearchView.GLOBAL_MODE) {
       if (!index) {
         return null;
       }
 
-      var everywhere = Search.search(index, query);
+      var everywhere = Search.search(index, query, fields);
       if (!everywhere) {
         return [];
       }
 
       return markLocked(
-        Search.occurrences(corpusDocs || docs, everywhere, query, cuts),
+        Search.occurrences(corpusDocs || docs, everywhere, query, options),
       );
     }
 
@@ -250,12 +258,12 @@ export function createSearchController(deps) {
       return [];
     }
 
-    var here = Search.search(local, query);
+    var here = Search.search(local, query, fields);
     if (!here) {
       return [];
     }
 
-    return markLocked(Search.occurrences([currentDoc()], here, query, cuts));
+    return markLocked(Search.occurrences([currentDoc()], here, query, options));
   }
 
   /**

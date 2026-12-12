@@ -1316,15 +1316,15 @@ fn the_search_scope_button_sits_at_the_field_s_right_edge() {
     let clear = rule_of(css, ".search-clear {");
     assert_eq!(
         declaration(clear, "right"),
-        Some("72px"),
-        "the clear button steps aside for the scope switch"
+        Some("118px"),
+        "the clear button steps aside for both scope switches"
     );
 
     let input = rule_of(css, ".search-input {");
     assert_eq!(
         declaration(input, "padding"),
-        Some("13px 104px 13px 40px"),
-        "the typed words stop short of both buttons at the right edge"
+        Some("13px 150px 13px 40px"),
+        "the typed words stop short of the three buttons at the right edge"
     );
 
     let pressed = rule_of(css, ".search-mode[aria-pressed=\"true\"] {");
@@ -1333,6 +1333,19 @@ fn the_search_scope_button_sits_at_the_field_s_right_edge() {
         Some("var(--accent)"),
         "the scope in force is readable at a glance"
     );
+
+    // The field-scope switch stands to the scope switch's left, dressed the
+    // same, and its dropdown hangs over the results the scope narrows.
+    let fields = rule_of(css, ".search-fields {");
+    assert_eq!(declaration(fields, "right"), Some("64px"));
+    assert_eq!(declaration(fields, "position"), Some("absolute"));
+
+    let menu = rule_of(css, ".search-fields-menu {");
+    assert_eq!(declaration(menu, "position"), Some("absolute"));
+    assert_eq!(declaration(menu, "top"), Some("100%"));
+
+    let hidden_menu = rule_of(css, ".search-fields-menu[hidden] {");
+    assert_eq!(declaration(hidden_menu, "display"), Some("none"));
 }
 
 #[test]

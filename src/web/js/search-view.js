@@ -26,6 +26,10 @@ export {
   DEFAULT_MODE,
   EMPTY_CLASS,
   FIELD_CLASS,
+  FIELD_ITEM_CLASS,
+  FIELDS_CLASS,
+  FIELDS_CLEAR_CLASS,
+  FIELDS_MENU_CLASS,
   GLOBAL_MODE,
   INPUT_CLASS,
   INPUT_PLACEHOLDER,
@@ -206,6 +210,8 @@ export function createSearchView(options) {
     setLoading: panel.setLoading,
     /** The scope in force, for a caller that describes it elsewhere. */
     mode: panel.mode,
+    /** The fields the search reads, for the caller that asks the engine. */
+    fields: panel.fields,
     /** The element the reader types in, for a caller that has to focus it. */
     input: panel.input,
     dispose: dispose,

@@ -15,6 +15,10 @@ import assert from "node:assert/strict";
 import {
   CLEAR_LABEL,
   EMPTY_CLASS,
+  FIELD_ITEM_CLASS,
+  FIELDS_CLASS,
+  FIELDS_CLEAR_CLASS,
+  FIELDS_MENU_CLASS,
   GLOBAL_MODE,
   LOCAL_MODE,
   LOCKED_CLASS,
@@ -1011,6 +1015,269 @@ test("loading names the wait where the rows will appear", () => {
       textOf(page.container.children[1]),
       /Loading/,
       "the answer replaces the wait",
+    );
+  });
+});
+
+/* ---------- the field-scope dropdown ----------
+ *
+ * The reader can narrow the search to some of the indexed fields. The
+ * dropdown opens from the field's edge, its toggles answer at once, and the
+ * last field standing cannot leave — a scope that filters nothing is the
+ * whole field set, never an empty answer.
+ */
+
+test("the field scope starts on every field", () => {
+  withPage(function (page) {
+    var built = build({ container: page.container });
+    built.view.open();
+
+    var button = page.container.findAll(FIELDS_CLASS)[0];
+    var menu = page.container.findAll(FIELDS_MENU_CLASS)[0];
+    var items = page.container.findAll(FIELD_ITEM_CLASS);
+
+    assert.deepEqual(
+      built.view.fields(),
+      ["title", "categories", "tags", "text", "headings", "description"],
+      "the whole field set is the search the reader already knew",
+    );
+    assert.equal(
+      button.getAttribute("aria-expanded"),
+      "false",
+      "the dropdown starts closed",
+    );
+    assert.equal(menu.hidden, true);
+    assert.equal(items.length, 6, "one toggle per searchable field");
+    assert.ok(
+      items.every(function (item) {
+        return item.getAttribute("aria-checked") === "true";
+      }),
+      "every field is checked while the scope filters nothing",
+    );
+  });
+});
+
+test("the dropdown opens from its button and closes the same way", () => {
+  withPage(function (page) {
+    var built = build({ container: page.container });
+    built.view.open();
+
+    var button = page.container.findAll(FIELDS_CLASS)[0];
+    var menu = page.container.findAll(FIELDS_MENU_CLASS)[0];
+
+    button.fire("click", { preventDefault() {} });
+    assert.equal(button.getAttribute("aria-expanded"), "true");
+    assert.equal(menu.hidden, false);
+
+    button.fire("click", { preventDefault() {} });
+    assert.equal(button.getAttribute("aria-expanded"), "false");
+    assert.equal(menu.hidden, true);
+    assert.equal(
+      built.view.input().focused,
+      true,
+      "the reader is still searching, so the field takes the focus back",
+    );
+  });
+});
+
+test("toggling a field answers at once, without waiting for a pause", () => {
+  withPage(function (page) {
+    var built = build({
+      container: page.container,
+      answer() {
+        return [entry("a.md", "Alpha", "alpha")];
+      },
+    });
+    built.view.open();
+    type(built.view, page, "alpha");
+    assert.deepEqual(built.calls.queries, ["alpha"]);
+
+    var item = page.container.findAll(FIELD_ITEM_CLASS)[0];
+    item.fire("click", { preventDefault() {} });
+
+    assert.equal(item.getAttribute("aria-checked"), "false");
+    assert.deepEqual(built.view.fields(), [
+      "categories",
+      "tags",
+      "text",
+      "headings",
+      "description",
+    ]);
+    assert.deepEqual(
+      built.calls.queries,
+      ["alpha", "alpha"],
+      "the same query is asked again under the new scope",
+    );
+  });
+});
+
+test("every field can be unchecked, the last one included", () => {
+  withPage(function (page) {
+    var built = build({
+      container: page.container,
+      answer() {
+        return [entry("a.md", "Alpha", "alpha")];
+      },
+    });
+    built.view.open();
+    type(built.view, page, "alpha");
+
+    var items = page.container.findAll(FIELD_ITEM_CLASS);
+    items.forEach(function (item) {
+      item.fire("click", { preventDefault() {} });
+    });
+
+    assert.deepEqual(
+      built.view.fields(),
+      [],
+      "an empty scope is the honest answer to 'search none of these'",
+    );
+    assert.ok(
+      items.every(function (item) {
+        return item.getAttribute("aria-checked") === "false";
+      }),
+      "every toggle says so",
+    );
+    assert.deepEqual(
+      built.calls.queries.length,
+      7,
+      "the query is asked all the same — the answer is simply nothing",
+    );
+  });
+});
+
+test("a press outside the dropdown closes it, but not the panel", () => {
+  withPage(function (page) {
+    var built = build({ container: page.container });
+    built.view.open();
+
+    var button = page.container.findAll(FIELDS_CLASS)[0];
+    var menu = page.container.findAll(FIELDS_MENU_CLASS)[0];
+    button.fire("click", { preventDefault() {} });
+
+    page.press(menu.children[0]);
+    assert.equal(menu.hidden, false, "a press inside the dropdown keeps it up");
+
+    page.press(built.view.input());
+    assert.equal(
+      menu.hidden,
+      true,
+      "a press elsewhere in the panel closes the dropdown alone",
+    );
+    assert.equal(built.view.isOpen(), true, "the panel stays open");
+  });
+});
+
+test("Escape closes the dropdown first and the panel next", () => {
+  withPage(function (page) {
+    var built = build({ container: page.container });
+    built.view.open();
+
+    var button = page.container.findAll(FIELDS_CLASS)[0];
+    button.fire("click", { preventDefault() {} });
+
+    built.view.input().fire("keydown", { key: "Escape" });
+    assert.equal(
+      page.container.findAll(FIELDS_MENU_CLASS)[0].hidden,
+      true,
+      "the nearer layer goes first",
+    );
+    assert.equal(built.view.isOpen(), true);
+
+    built.view.input().fire("keydown", { key: "Escape" });
+    assert.equal(built.view.isOpen(), false);
+  });
+});
+
+test("closing the panel takes the dropdown's state back", () => {
+  withPage(function (page) {
+    var built = build({ container: page.container });
+    built.view.open();
+
+    var button = page.container.findAll(FIELDS_CLASS)[0];
+    button.fire("click", { preventDefault() {} });
+
+    built.view.close();
+
+    assert.equal(built.view.fields().length, 6, "the scope is whole again");
+    assert.equal(
+      page.container.findAll(FIELDS_MENU_CLASS)[0].hidden,
+      true,
+      "the dropdown is not still hanging off the field",
+    );
+    assert.equal(
+      button.getAttribute("aria-expanded"),
+      "false",
+      "the button says so too",
+    );
+  });
+});
+
+test("the field button wears a funnel, not a word", () => {
+  withPage(function (page) {
+    var built = build({ container: page.container });
+    built.view.open();
+
+    var button = page.container.findAll(FIELDS_CLASS)[0];
+
+    assert.deepEqual(
+      button.findAllByTag("svg"),
+      [button.children[0]],
+      "one picture, drawn first",
+    );
+    assert.equal(
+      button.textContent,
+      "",
+      "a label would compete with the query beside it",
+    );
+    assert.equal(
+      button.getAttribute("aria-label"),
+      "Choose what to search",
+      "the name lives in the accessible label instead",
+    );
+  });
+});
+
+test("the clear button takes every field out of the scope", () => {
+  withPage(function (page) {
+    var built = build({
+      container: page.container,
+      answer() {
+        return [entry("a.md", "Alpha", "alpha")];
+      },
+    });
+    built.view.open();
+    type(built.view, page, "alpha");
+
+    var items = page.container.findAll(FIELD_ITEM_CLASS);
+    items[0].fire("click", { preventDefault() {} });
+    items[1].fire("click", { preventDefault() {} });
+    assert.equal(built.view.fields().length, 4);
+
+    var clear = page.container.findAll(FIELDS_CLEAR_CLASS)[0];
+    assert.deepEqual(
+      page.container.findAll(FIELDS_MENU_CLASS)[0].children.slice(-1),
+      [clear],
+      "the clear is a button of its own under the toggles, not one of them",
+    );
+
+    clear.fire("click", { preventDefault() {} });
+
+    assert.deepEqual(
+      built.view.fields(),
+      [],
+      "nothing is left standing: the scope reads no field at all",
+    );
+    assert.ok(
+      items.every(function (item) {
+        return item.getAttribute("aria-checked") === "false";
+      }),
+      "the toggles say so too",
+    );
+    assert.deepEqual(
+      built.calls.queries,
+      ["alpha", "alpha", "alpha", "alpha"],
+      "the clear is a scope change, and a scope change asks again",
     );
   });
 });

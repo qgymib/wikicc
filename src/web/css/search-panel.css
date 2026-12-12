@@ -103,9 +103,9 @@
 
 .search-input {
   width: 100%;
-  /* The right padding holds both buttons at the field's right edge: the
-     scope switch, then the clear button beside it. */
-  padding: 13px 104px 13px 40px;
+  /* The right padding holds the three buttons at the field's right edge: the
+     scope switch, the field-scope switch beside it, then the clear button. */
+  padding: 13px 150px 13px 40px;
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -144,9 +144,9 @@
 .search-clear {
   position: absolute;
   top: 50%;
-  /* The scope switch owns the field's very edge; the clear button steps
-     aside for it rather than the two sharing one corner. */
-  right: 72px;
+  /* The scope switches own the field's very edge; the clear button steps
+     aside for them rather than the three sharing one corner. */
+  right: 118px;
   width: 22px;
   height: 22px;
   padding: 0;
@@ -218,6 +218,147 @@
   border-color: var(--accent);
   background: var(--accent-soft);
   color: var(--text);
+}
+
+/* The field-scope switch stands to the scope switch's left, dressed the same:
+   the two answer the same kind of question — how much is being looked at —
+   and so read as one family of furniture. It opens a dropdown, which its
+   `aria-expanded` carries. */
+.search-fields {
+  position: absolute;
+  top: 50%;
+  right: 64px;
+  min-width: 44px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+  transform: translateY(-50%);
+  transition:
+    color 140ms ease,
+    border-color 140ms ease,
+    background-color 140ms ease;
+}
+
+.search-fields:hover,
+.search-fields:focus-visible {
+  color: var(--text);
+  border-color: var(--border-strong);
+}
+
+.search-fields[aria-expanded="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+/* The funnel the button wears instead of a word: one stroke, the text colour
+   it inherits, so the hover and the pressed state dress the picture exactly
+   as they would dress a label. */
+.search-fields-icon {
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linejoin: round;
+}
+
+/* The dropdown hangs from the field's bottom edge, over the results it
+   narrows: the list the reader is about to re-ask is exactly where the answer
+   will land, so the choice sits beside it. Its layer is above the field, and
+   it stays inside the panel so a press in it is a press in the panel. */
+.search-fields-menu {
+  position: absolute;
+  top: 100%;
+  right: 8px;
+  z-index: 2;
+  min-width: 132px;
+  margin: 4px 0 0;
+  padding: 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow);
+}
+
+.search-fields-menu[hidden] {
+  display: none;
+}
+
+/* One toggle of the dropdown: the field's name, and the check that says the
+   search reads it. The check is drawn from text so the row carries no second
+   glyph, and the whole row is the hit target, as a menu row is. */
+.search-fields-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: 12.5px;
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    color 120ms ease,
+    background-color 120ms ease;
+}
+
+.search-fields-item:hover,
+.search-fields-item:focus-visible {
+  color: var(--text);
+  background: var(--bg-hover);
+}
+
+.search-fields-item[aria-checked="true"] {
+  color: var(--text);
+}
+
+.search-fields-item[aria-checked="true"]::after {
+  content: "\2713";
+  font-size: 11px;
+}
+
+/* The dropdown's one-step clear: a compact button under the toggles it
+   empties — an action of its own, not one of the checkbox rows it clears. */
+.search-fields-clear {
+  display: inline-block;
+  margin-top: 6px;
+  padding: 3px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: 11.5px;
+  line-height: 1.4;
+  cursor: pointer;
+  transition:
+    color 120ms ease,
+    border-color 120ms ease,
+    background-color 120ms ease;
+}
+
+.search-fields-clear:hover,
+.search-fields-clear:focus-visible {
+  color: var(--text);
+  border-color: var(--border-strong);
+  background: var(--bg-hover);
 }
 
 .search-results {

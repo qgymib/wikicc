@@ -76,6 +76,8 @@ test("every document the index sees maps through one record shape", () => {
       description: "",
       headings: "One Two",
       text: "body",
+      tags: [],
+      categories: [],
     },
     "an embedded document flattens its outline",
   );
@@ -92,6 +94,8 @@ test("every document the index sees maps through one record shape", () => {
       description: "",
       headings: "One Two",
       text: "body",
+      tags: [],
+      categories: [],
     },
     "a corpus record keeps its pre-flattened headings",
   );
@@ -109,14 +113,154 @@ test("every document the index sees maps through one record shape", () => {
       description: "A short guide",
       headings: "One Two",
       text: "body",
+      tags: [],
+      categories: [],
     },
     "the description a document declares rides with the record",
   );
   assert.deepEqual(
     search.recordOf({ id: "a.md" }),
-    { id: "a.md", title: "", description: "", headings: "", text: "" },
+    {
+      id: "a.md",
+      title: "",
+      description: "",
+      headings: "",
+      text: "",
+      tags: [],
+      categories: [],
+    },
     "a sealed document's record carries its title alone",
   );
+});
+
+test("declared tags and categories ride with the record", () => {
+  assert.deepEqual(
+    search.recordOf({
+      id: "a.md",
+      title: "Intro",
+      text: "body",
+      tags: ["rust", "guide"],
+      categories: ["Manual"],
+    }),
+    {
+      id: "a.md",
+      title: "Intro",
+      description: "",
+      headings: "",
+      text: "body",
+      tags: ["rust", "guide"],
+      categories: ["Manual"],
+    },
+    "the front matter lists the author declared are indexed as they are",
+  );
+});
+
+/* ---------- field scopes ----------
+ *
+ * The reader can narrow a query to some of the indexed fields. A scope that
+ * names everything is the search the reader already knew, and so is a scope
+ * that names nothing: the engine answers both the way it always has.
+ */
+
+const scopedDocs = [
+  {
+    id: "titled.md",
+    title: "Deployment",
+    text: "nothing of interest",
+  },
+  {
+    id: "tagged.md",
+    title: "Other",
+    text: "nothing of interest",
+    tags: ["deployment"],
+  },
+  {
+    id: "categorized.md",
+    title: "Another",
+    text: "nothing of interest",
+    categories: ["deployment"],
+  },
+  {
+    id: "body.md",
+    title: "Rest",
+    text: "deployment notes",
+  },
+];
+
+test("tags and categories are indexed fields", () => {
+  const local = search.createSearch(scopedDocs);
+
+  const found = search.search(local, "deployment");
+  assert.equal(found[0], "titled.md", "a title outranks the rest");
+  assert.deepEqual(
+    new Set(found),
+    new Set(["titled.md", "tagged.md", "categorized.md", "body.md"]),
+    "a category, a tag and a body all rank a document for the same word",
+  );
+});
+
+test("a field scope narrows the query to the fields it names", () => {
+  const local = search.createSearch(scopedDocs);
+
+  assert.deepEqual(
+    search.search(local, "deployment", ["title"]),
+    ["titled.md"],
+    "only the title hit survives a title-only scope",
+  );
+  assert.deepEqual(search.search(local, "deployment", ["tags"]), ["tagged.md"]);
+  assert.deepEqual(search.search(local, "deployment", ["categories"]), [
+    "categorized.md",
+  ]);
+  assert.deepEqual(search.search(local, "deployment", ["text"]), ["body.md"]);
+});
+
+test("a full field scope is an unrestricted search", () => {
+  const local = search.createSearch(scopedDocs);
+
+  assert.deepEqual(
+    search.search(local, "deployment", search.SEARCH_FIELDS),
+    search.search(local, "deployment"),
+    "the whole field set answers the way no scope does",
+  );
+});
+
+test("a scope that names nothing finds nothing", () => {
+  const local = search.createSearch(scopedDocs);
+
+  assert.deepEqual(
+    search.search(local, "deployment", []),
+    [],
+    "no field is read, so nothing is found — the empty scope is honest",
+  );
+  assert.deepEqual(
+    search.search(local, "deployment", ["nonexistent"]),
+    [],
+    "a scope of names the index does not hold reads no field either",
+  );
+});
+
+test("a missing scope is an unrestricted search", () => {
+  const local = search.createSearch(scopedDocs);
+  const whole = new Set([
+    "titled.md",
+    "tagged.md",
+    "categorized.md",
+    "body.md",
+  ]);
+
+  assert.deepEqual(new Set(search.search(local, "deployment")), whole);
+  assert.deepEqual(new Set(search.search(local, "deployment", null)), whole);
+  assert.deepEqual(
+    new Set(search.search(local, "deployment", undefined)),
+    whole,
+  );
+});
+
+test("a sealed document stays reachable through its title under any scope", () => {
+  const sealed = search.createSearch([{ id: "a.md", title: "Deployment" }]);
+
+  assert.deepEqual(search.search(sealed, "deployment", ["title"]), ["a.md"]);
+  assert.deepEqual(search.search(sealed, "deployment", ["text"]), []);
 });
 
 test("a corpus record's pre-flattened headings are indexed", () => {
@@ -585,9 +729,9 @@ test("occurrences pairs every ranked document with its first place", () => {
   assert.equal(entries[0].title, "Introduction");
   assert.equal(entries[0].path, "a.md");
   // `a.md` is matched on its title alone, so it is listed once with no body
-  // occurrence to scroll to and no context at all rather than an invented one.
+  // occurrence to scroll to; the title itself is what the row quotes.
   assert.equal(entries[0].hit, -1);
-  assert.equal(entries[0].snippet, null);
+  assert.equal(entries[0].snippet.hit, "Introduction");
   assert.equal(entries[1].hit, 0);
   assert.equal(entries[1].snippet.before, "install the ");
   assert.equal(entries[1].snippet.hit, "introduction");
@@ -700,7 +844,88 @@ test("a document matched only on its title is listed without a snippet", () => {
   assert.equal(entries.length, 1);
   assert.equal(entries[0].title, "Setup");
   assert.equal(entries[0].hit, -1);
-  assert.equal(entries[0].snippet, null);
+  assert.equal(
+    entries[0].snippet.hit,
+    "Setup",
+    "the row quotes the title it matched by",
+  );
+});
+
+test("a title-only scope never quotes the body of a document the title found", () => {
+  // The document matched through its title; the body holding the same word
+  // must not turn into rows of body passages, or a title-only search would
+  // read as the content having matched.
+  const local = [doc("titled.md", "Needle", "the needle hides here too")];
+  const entries = search.occurrences(local, ["titled.md"], "needle", {
+    fields: ["title"],
+  });
+
+  assert.equal(entries.length, 1, "one row: the document, not its passages");
+  assert.equal(entries[0].hit, -1);
+  assert.equal(
+    entries[0].snippet.hit,
+    "Needle",
+    "the row quotes the title the reader matched — a blank row reads as no result",
+  );
+});
+
+test("the fallback context is cut only from fields the scope still reads", () => {
+  const local = [
+    doc("scoped.md", "Other", "unrelated words", [
+      { text: "Deployment", children: [] },
+    ]),
+  ];
+  local[0].description = "A guide to deployment";
+
+  const descriptionOnly = search.occurrences(
+    local,
+    ["scoped.md"],
+    "deployment",
+    {
+      fields: ["title", "description"],
+    },
+  );
+  assert.equal(descriptionOnly.length, 1);
+  assert.equal(descriptionOnly[0].snippet.hit, "deployment");
+  assert.equal(
+    descriptionOnly[0].snippet.before,
+    "A guide to ",
+    "the description is quoted where the scope reads it",
+  );
+
+  const headingsOnly = search.occurrences(local, ["scoped.md"], "deployment", {
+    fields: ["title", "headings"],
+  });
+  assert.equal(headingsOnly[0].snippet.hit, "Deployment");
+  assert.equal(
+    headingsOnly[0].snippet.before,
+    "",
+    "the outline answers when the description is switched off",
+  );
+});
+
+test("a scope without the body still lists a document its headings found", () => {
+  const local = [doc("heading.md", "Other", "needle in the body", [])];
+  local[0].description = "";
+
+  const entries = search.occurrences(local, ["heading.md"], "needle", {
+    fields: ["title", "headings"],
+  });
+
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].hit, -1);
+  assert.equal(entries[0].snippet, null, "nothing in scope holds the hit");
+});
+
+test("an absent scope enumerates the body as it always has", () => {
+  const local = [doc("one.md", "Ones", "one two one three one")];
+
+  assert.equal(search.occurrences(local, ["one.md"], "one").length, 3);
+  assert.equal(
+    search.occurrences(local, ["one.md"], "one", { tailUnits: 20 }).length,
+    3,
+    "an options object without a scope is unrestricted too",
+  );
 });
 
 test("an id the payload does not hold is dropped rather than rendered as a blank row", () => {
