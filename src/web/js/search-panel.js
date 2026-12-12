@@ -40,12 +40,18 @@
  * marked there by the same module the preview used, the picked one standing
  * out.
  *
- * **The scope is a button, not a setting.** A search reads the document being
- * read — the default — or every document the site holds, and the button at
- * the field's right edge names the scope in force. Pressing it hands the same
- * query back to the engine at once, without waiting for a pause the reader
- * did not take, and the choice lasts as long as the panel does: a reader who
- * went global was probably looking for something they had not found yet.
+ * **The scope is a switch in the filter menu, not a setting.** A search reads
+ * the document being read — the default — or every document the site holds,
+ * and the field-scope dropdown carries the choice as one switch row above the
+ * field toggles: the lit side of the switch is the whole site, the dark side
+ * the document in view. Switching it hands the same query back to the engine
+ * at once, without waiting for a pause the reader did not take, and the choice
+ * lasts as long as the panel does: a reader who went global was probably
+ * looking for something they had not found yet.
+ *
+ * The menu reads in three sections, top to bottom, a rule between each: the
+ * scope switch, the field toggles, and the pair of one-step actions — three
+ * answers to three questions, each with its own strip of the menu.
  *
  * Document text reaches the page as text, never as markup: contexts and paths
  * are written with `textContent`, so a document containing markup cannot
@@ -115,8 +121,17 @@ export var PANEL_LABEL = "Search documents";
 /** Accessible name of the clear button. */
 export var CLEAR_LABEL = "Clear the search";
 
-/** Class of the button that switches the search's scope. */
-export var MODE_CLASS = "search-mode";
+/** Class of the scope switch row inside the field-scope dropdown. */
+export var MODE_ITEM_CLASS = "search-fields-mode";
+
+/** Class of the pill switch the scope row carries at its right edge. */
+export var SWITCH_CLASS = "search-fields-switch";
+
+/** Class of the picture the scope row wears instead of a word. */
+export var SCOPE_ICON_CLASS = "search-fields-scope-icon";
+
+/** Class of the rule that splits the dropdown's sections apart. */
+export var DIVIDER_CLASS = "search-fields-divider";
 
 /** The scope that reads the document being read. */
 export var LOCAL_MODE = "local";
@@ -150,6 +165,12 @@ export var FIELD_ITEM_CLASS = "search-fields-item";
 
 /** Class of the dropdown's one-step reset: every field back in the scope. */
 export var FIELDS_CLEAR_CLASS = "search-fields-clear";
+
+/** Class of the dropdown's one-step fill: every field into the scope. */
+export var FIELDS_ALL_CLASS = "search-fields-all";
+
+/** Class of the row that holds the all and the clear buttons together. */
+export var FIELDS_ACTIONS_CLASS = "search-fields-actions";
 
 /**
  * The fields the reader can narrow the search to, in dropdown order.
@@ -263,13 +284,18 @@ export function createSearchPanel(options) {
   var results = null;
   var preview = null;
   var clearButton = null;
-  var modeButton = null;
   var fieldsButton = null;
   var fieldsMenu = null;
   var timer = 0;
 
   /** The toggles the dropdown built, so a change syncs them without a walk. */
   var fieldItemNodes = [];
+
+  /** The scope switch the dropdown built, so a change syncs it without a walk. */
+  var modeItemNode = null;
+
+  /** The scope label inside that switch, whose word follows the scope. */
+  var modeLabelNode = null;
 
   /** The scope in force: the document being read, or the whole site. */
   var mode = DEFAULT_MODE;
@@ -364,16 +390,10 @@ export function createSearchPanel(options) {
     clearButton.hidden = true;
     clearButton.addEventListener("click", onClearClick);
 
-    // The scope button sits at the field's right edge, past the clear button:
-    // the two are both field furniture, and the reader reaching for either is
-    // still reaching for the field. The field-scope button stands to its left,
-    // because narrowing *what* is searched is a rarer question than *where*.
-    modeButton = document.createElement("button");
-    modeButton.className = MODE_CLASS;
-    modeButton.setAttribute("type", "button");
-    modeButton.addEventListener("click", onModeClick);
-    syncModeButton();
-
+    // The field-scope button sits at the field's right edge: a picture, not
+    // a word, because narrowing *what* is searched is a rarer question than
+    // *where* — and everything that narrows the search, the fields and the
+    // scope alike, now lives in one dropdown behind it.
     fieldsButton = document.createElement("button");
     fieldsButton.className = FIELDS_CLASS;
     fieldsButton.setAttribute("type", "button");
@@ -393,19 +413,25 @@ export function createSearchPanel(options) {
     fieldsMenu.setAttribute("role", "menu");
     fieldsMenu.setAttribute("aria-label", t("search.fieldsTitle"));
     fieldsMenu.hidden = true;
+    // The menu reads in three sections, a rule between each: the scope the
+    // search reads, the fields it reads there, and the one-step actions —
+    // three questions, each with its own strip of the menu.
+    fieldsMenu.appendChild(scopeSwitch());
+    fieldsMenu.appendChild(menuDivider());
     FIELD_OPTIONS.forEach(function (option) {
       fieldsMenu.appendChild(fieldItem(option));
     });
-    // The clear sits under the toggles it empties — a button of its own, not
-    // a row dressed like one of them.
-    fieldsMenu.appendChild(fieldsClearItem());
+    fieldsMenu.appendChild(menuDivider());
+    syncModeItems();
+    // The all and the clear sit under the toggles they fill and empty — a
+    // pair of buttons of their own, not rows dressed like one of them.
+    fieldsMenu.appendChild(fieldsActions());
 
     field.appendChild(icon);
     field.appendChild(input);
     field.appendChild(clearButton);
     field.appendChild(fieldsMenu);
     field.appendChild(fieldsButton);
-    field.appendChild(modeButton);
 
     results = document.createElement("div");
     results.className = RESULTS_CLASS;
@@ -551,39 +577,34 @@ export function createSearchPanel(options) {
   }
 
   /**
-   * Describe the scope on its button: what is searched now, and what a click
-   * asks instead.
+   * Describe the scope on its switch row: the lit side is the whole site,
+   * the dark side the document in view.
    *
-   * The label names the scope in force, as the graph's mode button does; the
-   * accessible name and the tooltip describe the state a press leads to, and
-   * `aria-pressed` carries the state itself, which a screen reader announces
-   * before the label.
+   * `aria-checked` carries the switch's state, and `data-mode` names the
+   * scope in force in the same word the tests and the caller read — so a
+   * reader of the row never has to derive one from the other. The label's
+   * word follows the scope too: the row names the choice it currently
+   * describes.
    */
-  function syncModeButton() {
-    if (!modeButton) {
+  function syncModeItems() {
+    if (!modeItemNode) {
       return;
     }
 
     var global = mode === GLOBAL_MODE;
-    var label = global
-      ? t("search.modeGlobalTitle")
-      : t("search.modeLocalTitle");
-    modeButton.textContent = global
-      ? t("search.modeGlobal")
-      : t("search.modeLocal");
-    modeButton.setAttribute("aria-pressed", global ? "true" : "false");
-    modeButton.setAttribute("aria-label", label);
-    modeButton.setAttribute("title", label);
+    modeItemNode.setAttribute("aria-checked", global ? "true" : "false");
+    modeItemNode.setAttribute("data-mode", global ? GLOBAL_MODE : LOCAL_MODE);
+    if (modeLabelNode) {
+      modeLabelNode.textContent = global
+        ? t("search.modeGlobal")
+        : t("search.modeLocal");
+    }
   }
 
   /** Switch the scope and ask again at once, without waiting for a pause. */
-  function onModeClick(event) {
-    if (event && typeof event.preventDefault === "function") {
-      event.preventDefault();
-    }
-
-    mode = mode === GLOBAL_MODE ? LOCAL_MODE : GLOBAL_MODE;
-    syncModeButton();
+  function setMode(next) {
+    mode = next === GLOBAL_MODE ? GLOBAL_MODE : LOCAL_MODE;
+    syncModeItems();
 
     // The list on screen describes the scope just left, so the answer is
     // asked for now — a pending debounce from before is cancelled rather
@@ -591,7 +612,7 @@ export function createSearchPanel(options) {
     clearTimer();
     ask();
 
-    // The press left the focus on the button, and the keys that answer the
+    // The press left the focus on the switch, and the keys that answer the
     // list are bound to the field: a reader who switched the scope is still
     // searching, so the field takes the focus back — the same return the
     // clear button makes — instead of leaving the arrows to scroll the page
@@ -600,6 +621,81 @@ export function createSearchPanel(options) {
     if (input) {
       input.focus();
     }
+  }
+
+  /**
+   * The scope switch: one row at the menu's top, a picture and a word on the
+   * left, the pill at the right.
+   *
+   * The whole row is the switch — a press anywhere on it flips the scope —
+   * because the pill is too small a target for the question it answers. The
+   * lit side (`aria-checked="true"`) is the whole site; the dark side is the
+   * document in view. The word names the scope in force, so the row reads as
+   * a statement — "Global" with the pill lit, "Local" with it dark — rather
+   * than a question the reader has to answer twice.
+   */
+  function scopeSwitch() {
+    var item = document.createElement("button");
+    item.className = MODE_ITEM_CLASS;
+    item.setAttribute("type", "button");
+    item.setAttribute("role", "switch");
+    item.setAttribute("aria-checked", "false");
+    item.setAttribute("aria-label", t("search.scopeSwitchTitle"));
+    item.setAttribute("title", t("search.scopeSwitchTitle"));
+    item.appendChild(scopeIcon());
+
+    var label = document.createElement("span");
+    label.className = MODE_ITEM_CLASS + "-label";
+    item.appendChild(label);
+    modeLabelNode = label;
+
+    var pill = document.createElement("span");
+    pill.className = SWITCH_CLASS;
+    pill.setAttribute("aria-hidden", "true");
+    item.appendChild(pill);
+
+    item.addEventListener("click", function (event) {
+      if (event && typeof event.preventDefault === "function") {
+        event.preventDefault();
+      }
+      setMode(mode === GLOBAL_MODE ? LOCAL_MODE : GLOBAL_MODE);
+    });
+
+    modeItemNode = item;
+    return item;
+  }
+
+  /** The picture the scope switch wears instead of a second word. */
+  function scopeIcon() {
+    var icon = document.createElementNS
+      ? document.createElementNS("http://www.w3.org/2000/svg", "svg")
+      : document.createElement("svg");
+    icon.setAttribute("class", SCOPE_ICON_CLASS);
+    icon.setAttribute("viewBox", "0 0 24 24");
+    icon.setAttribute("aria-hidden", "true");
+    [
+      // A globe: the circle the whole site is, its meridian and its equator.
+      ["circle", { cx: "12", cy: "12", r: "9" }],
+      ["ellipse", { cx: "12", cy: "12", rx: "4", ry: "9" }],
+      ["line", { x1: "3", y1: "12", x2: "21", y2: "12" }],
+    ].forEach(function (shape) {
+      var node = document.createElementNS
+        ? document.createElementNS("http://www.w3.org/2000/svg", shape[0])
+        : document.createElement(shape[0]);
+      Object.keys(shape[1]).forEach(function (name) {
+        node.setAttribute(name, shape[1][name]);
+      });
+      icon.appendChild(node);
+    });
+    return icon;
+  }
+
+  /** The rule that splits two sections of the menu apart. */
+  function menuDivider() {
+    var rule = document.createElement("div");
+    rule.className = DIVIDER_CLASS;
+    rule.setAttribute("role", "separator");
+    return rule;
   }
 
   /** One toggle of the field-scope dropdown: the field's name and its state. */
@@ -649,9 +745,49 @@ export function createSearchPanel(options) {
     return item;
   }
 
+  /**
+   * The dropdown's one-step fill: every field into the scope.
+   *
+   * The all is the clear's mirror — the reader who narrowed the scope far and
+   * changed their mind gets the whole field set back in one press, where the
+   * toggles would make them check each name again one by one.
+   */
+  function fieldsAllItem() {
+    var item = document.createElement("button");
+    item.className = FIELDS_ALL_CLASS;
+    item.setAttribute("type", "button");
+    item.setAttribute("role", "menuitem");
+    item.textContent = t("search.fieldsAll");
+    item.setAttribute("title", t("search.fieldsAllTitle"));
+    item.addEventListener("click", function (event) {
+      if (event && typeof event.preventDefault === "function") {
+        event.preventDefault();
+      }
+      selectAllFields();
+    });
+    return item;
+  }
+
+  /** The row that holds the all and the clear together under the toggles. */
+  function fieldsActions() {
+    var row = document.createElement("div");
+    row.className = FIELDS_ACTIONS_CLASS;
+    row.appendChild(fieldsAllItem());
+    row.appendChild(fieldsClearItem());
+    return row;
+  }
+
   /** Take every field out of the scope and ask again at once. */
   function clearFields() {
     selectedFields = [];
+    fieldItemNodes.forEach(syncFieldItem);
+    clearTimer();
+    ask();
+  }
+
+  /** Put every field into the scope and ask again at once. */
+  function selectAllFields() {
+    selectedFields = SEARCH_FIELDS.slice();
     fieldItemNodes.forEach(syncFieldItem);
     clearTimer();
     ask();
@@ -1096,10 +1232,11 @@ export function createSearchPanel(options) {
     results = null;
     preview = null;
     clearButton = null;
-    modeButton = null;
     fieldsButton = null;
     fieldsMenu = null;
     fieldItemNodes = [];
+    modeItemNode = null;
+    modeLabelNode = null;
     rows = [];
     entries = [];
     selected = null;

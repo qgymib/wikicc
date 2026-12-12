@@ -103,9 +103,9 @@
 
 .search-input {
   width: 100%;
-  /* The right padding holds the three buttons at the field's right edge: the
-     scope switch, the field-scope switch beside it, then the clear button. */
-  padding: 13px 150px 13px 40px;
+  /* The right padding holds the two buttons at the field's right edge: the
+     clear button, then the square field-scope button beside it. */
+  padding: 13px 66px 13px 40px;
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -144,9 +144,9 @@
 .search-clear {
   position: absolute;
   top: 50%;
-  /* The scope switches own the field's very edge; the clear button steps
-     aside for them rather than the three sharing one corner. */
-  right: 118px;
+  /* The field-scope button owns the field's very edge; the clear button steps
+     aside for it rather than the two sharing one corner. */
+  right: 34px;
   width: 22px;
   height: 22px;
   padding: 0;
@@ -179,61 +179,21 @@
   display: none;
 }
 
-/* The scope switch sits at the field's right edge and reads like the graph's
-   own mode button, because it answers the same kind of question: how much the
-   reader is looking at. Its pressed state carries the global scope, which is
-   the state worth noticing at a glance. */
-.search-mode {
-  position: absolute;
-  top: 50%;
-  right: 8px;
-  min-width: 54px;
-  height: 22px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0 8px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text-dim);
-  font: inherit;
-  font-size: 11px;
-  line-height: 1;
-  cursor: pointer;
-  transform: translateY(-50%);
-  transition:
-    color 140ms ease,
-    border-color 140ms ease,
-    background-color 140ms ease;
-}
-
-.search-mode:hover,
-.search-mode:focus-visible {
-  color: var(--text);
-  border-color: var(--border-strong);
-}
-
-.search-mode[aria-pressed="true"] {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-  color: var(--text);
-}
-
-/* The field-scope switch stands to the scope switch's left, dressed the same:
-   the two answer the same kind of question — how much is being looked at —
-   and so read as one family of furniture. It opens a dropdown, which its
-   `aria-expanded` carries. */
+/* The field-scope button sits at the field's right edge and reads like the
+   graph's own mode button. It opens a dropdown, which its `aria-expanded`
+   carries; the dropdown holds everything that narrows the search — the field
+   toggles and the scope radios alike. The button is a square: one icon, one
+   edge of room on every side, with no word to widen it. */
 .search-fields {
   position: absolute;
   top: 50%;
-  right: 64px;
-  min-width: 44px;
-  height: 22px;
+  right: 8px;
+  width: 24px;
+  height: 24px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 0 8px;
+  padding: 0;
   border: 1px solid var(--border);
   border-radius: 6px;
   background: transparent;
@@ -334,11 +294,105 @@
   font-size: 11px;
 }
 
-/* The dropdown's one-step clear: a compact button under the toggles it
-   empties — an action of its own, not one of the checkbox rows it clears. */
+/* The menu's sections read apart: a hairline rule between the scope switch
+   and the field toggles, and another between the toggles and the actions —
+   three questions, each with its own strip of the menu. */
+.search-fields-divider {
+  height: 1px;
+  margin: 6px 2px;
+  background: var(--border);
+}
+
+/* The scope switch: one row at the menu's top, a picture and the scope's
+   word on the left, the pill at the right. The whole row is the switch, so
+   the question it answers is never a small target. */
+.search-fields-mode {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: 12.5px;
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    color 120ms ease,
+    background-color 120ms ease;
+}
+
+.search-fields-mode:hover,
+.search-fields-mode:focus-visible {
+  color: var(--text);
+  background: var(--bg-hover);
+}
+
+.search-fields-scope-icon {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linejoin: round;
+}
+
+.search-fields-mode-label {
+  flex: 1;
+  min-width: 0;
+}
+
+/* The pill: a track the reader's eye reads as off in the resting grey and
+   on in the accent, with a knob that travels between the two states. The
+   travel is animated, so the switch reads as moved rather than redrawn. */
+.search-fields-switch {
+  position: relative;
+  width: 30px;
+  height: 17px;
+  flex: none;
+  border-radius: 999px;
+  background: var(--border-strong);
+  transition: background-color 140ms ease;
+}
+
+.search-fields-switch::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: var(--bg-elevated);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+  transition: transform 140ms ease;
+}
+
+.search-fields-mode[aria-checked="true"] .search-fields-switch {
+  background: var(--accent);
+}
+
+.search-fields-mode[aria-checked="true"] .search-fields-switch::after {
+  transform: translateX(13px);
+}
+
+/* The dropdown's one-step actions: a pair of compact buttons under the
+   toggles they fill and empty — actions of their own, not checkbox rows.
+   They share one row so the reader reads them as the two ends of one scale:
+   every field in, or every field out. */
+.search-fields-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.search-fields-all,
 .search-fields-clear {
   display: inline-block;
-  margin-top: 6px;
   padding: 3px 10px;
   border: 1px solid var(--border);
   border-radius: 6px;
@@ -354,6 +408,8 @@
     background-color 120ms ease;
 }
 
+.search-fields-all:hover,
+.search-fields-all:focus-visible,
 .search-fields-clear:hover,
 .search-fields-clear:focus-visible {
   color: var(--text);

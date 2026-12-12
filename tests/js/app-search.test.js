@@ -31,6 +31,7 @@ import {
   SEALED_BODY_WORD,
   askGlobal,
   resultPaths,
+  switchSearchScope,
 } from "./helpers/app-fixture.js";
 
 test("the toolbar button opens the search panel and says so", async () => {
@@ -115,12 +116,22 @@ test("the search panel starts local, reading the document in view", async () => 
     // The debounce fires through the fake timers the session installed.
     session.runTimers();
 
-    const mode = searchParts(session.shell, "search-mode")[0];
-    assert.ok(mode, "the field carries a scope switch");
+    const mode = searchParts(session.shell, "search-fields-mode")[0];
+    assert.ok(mode, "the dropdown carries a scope switch");
     assert.equal(
-      mode.textContent,
-      "Local",
+      mode.getAttribute("data-mode"),
+      "local",
       "the scope starts at the document in view",
+    );
+    assert.equal(
+      mode.getAttribute("aria-checked"),
+      "false",
+      "the switch's dark side is the document in view",
+    );
+    assert.equal(
+      mode.getAttribute("role"),
+      "switch",
+      "the scope is a switch, not a radio",
     );
     assert.deepEqual(
       searchParts(session.shell, "search-result-path").map(function (node) {
@@ -159,7 +170,7 @@ test("the tail budget follows the panel's layout when it has one", async () => {
       "the context holds the passage with its marked hit, cut to the budget",
     );
 
-    searchParts(session.shell, "search-mode")[0].fire("click");
+    switchSearchScope(session, "global");
     input.value = "intro";
     input.fire("input", { target: input });
     session.runTimers();
@@ -193,7 +204,7 @@ test("the scope switch widens the search to every document", async () => {
       "local reads the document in view, which holds no such heading",
     );
 
-    searchParts(session.shell, "search-mode")[0].fire("click");
+    switchSearchScope(session, "global");
 
     assert.deepEqual(
       searchParts(session.shell, "search-result-path").map(function (node) {
@@ -315,7 +326,7 @@ test("a pages session fetches the corpus on the first global search", async () =
     // for, because the document the reader opened carries its own text.
     assert.deepEqual(session.fetchCalls, ["pages/index.md.json?v=h0"]);
 
-    searchParts(session.shell, "search-mode")[0].fire("click");
+    switchSearchScope(session, "global");
     await session.settle();
 
     // The first global query fetches the corpus, and the answer replaces the

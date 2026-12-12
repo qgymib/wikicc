@@ -29,6 +29,7 @@ import {
   searchParts,
   keydown,
   textOf,
+  switchSearchScope,
 } from "./helpers/app-fixture.js";
 
 test("a navigation to another document renders it and scrolls to the chapter", async () => {
@@ -239,7 +240,7 @@ test("a pages session lands the search's passage when the document arrives", asy
 
     // The whole-site corpus travels on the first global query, and the
     // answer names the document the passage lives in.
-    searchParts(session.shell, "search-mode")[0].fire("click");
+    switchSearchScope(session, "global");
     await session.settle();
     assert.deepEqual(
       searchParts(session.shell, "search-result-path").map(function (node) {

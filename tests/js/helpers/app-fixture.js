@@ -855,14 +855,39 @@ export function askGlobal(session, value) {
   if (panel.hidden) {
     session.shell.get("search-toggle").fire("click");
   }
-  const mode = searchParts(session.shell, "search-mode")[0];
-  if (mode.getAttribute("aria-pressed") !== "true") {
-    mode.fire("click", { preventDefault() {} });
-  }
+  switchSearchScope(session, "global");
   const input = searchInput(session.shell);
   input.value = value;
   input.fire("input", { target: input });
   session.runTimers();
+}
+
+/**
+ * Move the search's scope to what `name` names ("local" or "global").
+ *
+ * The scope lives inside the field-scope dropdown now, as one switch whose
+ * lit side is the whole site, so the dropdown is opened — if it is not
+ * already up — before the switch is pressed; a press that leaves the scope
+ * where it already is is skipped, exactly as a reader's second press would
+ * be.
+ */
+export function switchSearchScope(session, name) {
+  const panel = session.shell.get("search-panel");
+  if (panel.hidden) {
+    session.shell.get("search-toggle").fire("click");
+  }
+  const mode = searchParts(session.shell, "search-fields-mode")[0];
+  if (!mode) {
+    return;
+  }
+  const isGlobal = mode.getAttribute("aria-checked") === "true";
+  if (isGlobal !== (name === "global")) {
+    const fieldsButton = searchParts(session.shell, "search-fields")[0];
+    if (fieldsButton.getAttribute("aria-expanded") !== "true") {
+      fieldsButton.fire("click", { preventDefault() {} });
+    }
+    mode.fire("click", { preventDefault() {} });
+  }
 }
 
 /** The path cell of every row on screen. */

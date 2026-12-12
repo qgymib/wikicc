@@ -1302,50 +1302,77 @@ fn a_search_result_reads_as_a_row_of_a_table_of_findings() {
 }
 
 #[test]
-fn the_search_scope_button_sits_at_the_field_s_right_edge() {
-    // The scope is a switch beside the words it scopes: the button sits at the
-    // field's right edge — past the clear button, which steps aside — and
-    // reads like the graph's own mode switch, because it answers the same kind
-    // of question about how much the reader is looking at.
+fn the_search_field_s_button_sits_at_the_field_s_right_edge() {
+    // The filter button is the field's one switch now — everything that
+    // narrows the search, fields and scope alike, lives in its dropdown — so
+    // it sits at the field's right edge, past the clear button, which steps
+    // aside for it. The button is a square: one icon, no word to widen it.
     let css = SHELL_CSS;
-    let mode = rule_of(css, ".search-mode {");
-
-    assert_eq!(declaration(mode, "position"), Some("absolute"));
-    assert_eq!(declaration(mode, "right"), Some("8px"));
+    let fields = rule_of(css, ".search-fields {");
+    assert_eq!(declaration(fields, "right"), Some("8px"));
+    assert_eq!(declaration(fields, "position"), Some("absolute"));
+    assert_eq!(declaration(fields, "width"), Some("24px"));
+    assert_eq!(declaration(fields, "height"), Some("24px"));
+    assert_eq!(
+        declaration(fields, "padding"),
+        Some("0"),
+        "the button is a square, not a rectangle stretched by padding"
+    );
 
     let clear = rule_of(css, ".search-clear {");
     assert_eq!(
         declaration(clear, "right"),
-        Some("118px"),
-        "the clear button steps aside for both scope switches"
+        Some("34px"),
+        "the clear button steps aside for the filter button"
     );
 
     let input = rule_of(css, ".search-input {");
     assert_eq!(
         declaration(input, "padding"),
-        Some("13px 150px 13px 40px"),
-        "the typed words stop short of the three buttons at the right edge"
+        Some("13px 66px 13px 40px"),
+        "the typed words stop short of the two buttons at the right edge"
     );
 
-    let pressed = rule_of(css, ".search-mode[aria-pressed=\"true\"] {");
-    assert_eq!(
-        declaration(pressed, "border-color"),
-        Some("var(--accent)"),
-        "the scope in force is readable at a glance"
-    );
-
-    // The field-scope switch stands to the scope switch's left, dressed the
-    // same, and its dropdown hangs over the results the scope narrows.
-    let fields = rule_of(css, ".search-fields {");
-    assert_eq!(declaration(fields, "right"), Some("64px"));
-    assert_eq!(declaration(fields, "position"), Some("absolute"));
-
+    // The dropdown hangs from the field's bottom edge, over the results the
+    // scope narrows.
     let menu = rule_of(css, ".search-fields-menu {");
     assert_eq!(declaration(menu, "position"), Some("absolute"));
     assert_eq!(declaration(menu, "top"), Some("100%"));
 
     let hidden_menu = rule_of(css, ".search-fields-menu[hidden] {");
     assert_eq!(declaration(hidden_menu, "display"), Some("none"));
+
+    // The dropdown's one-step actions share a row under the toggles.
+    let actions = rule_of(css, ".search-fields-actions {");
+    assert_eq!(declaration(actions, "display"), Some("flex"));
+
+    // The menu reads in three sections, a hairline rule between each: the
+    // scope switch, the field toggles, the actions — two rules, then.
+    let divider = rule_of(css, ".search-fields-divider {");
+    assert_eq!(declaration(divider, "height"), Some("1px"));
+    assert_eq!(
+        declaration(divider, "background"),
+        Some("var(--border)"),
+        "the rule is the panel's own hairline, not a colour of its own"
+    );
+
+    // The scope switch: a pill the reader's eye reads as off in grey and on
+    // in the accent, with a knob that travels between the two states.
+    let switch_track = rule_of(css, ".search-fields-switch {");
+    assert_eq!(declaration(switch_track, "border-radius"), Some("999px"));
+    let switch_on = rule_of(
+        css,
+        ".search-fields-mode[aria-checked=\"true\"] .search-fields-switch {",
+    );
+    assert_eq!(declaration(switch_on, "background"), Some("var(--accent)"));
+    let knob_moved = rule_of(
+        css,
+        ".search-fields-mode[aria-checked=\"true\"] .search-fields-switch::after {",
+    );
+    assert_eq!(
+        declaration(knob_moved, "transform"),
+        Some("translateX(13px)")
+    );
 }
 
 #[test]

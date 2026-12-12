@@ -16,6 +16,8 @@ import {
   CLEAR_LABEL,
   EMPTY_CLASS,
   FIELD_ITEM_CLASS,
+  FIELDS_ACTIONS_CLASS,
+  FIELDS_ALL_CLASS,
   FIELDS_CLASS,
   FIELDS_CLEAR_CLASS,
   FIELDS_MENU_CLASS,
@@ -24,8 +26,7 @@ import {
   LOCKED_CLASS,
   LOCKED_LABEL,
   LOCKED_TITLE,
-  MODE_CLASS,
-  MODE_GLOBAL_LABEL,
+  MODE_ITEM_CLASS,
   MODE_LOCAL_LABEL,
   OPEN_ATTRIBUTE,
   RESULT_CLASS,
@@ -200,7 +201,36 @@ test("the context of a match never arrives as markup", () => {
   });
 });
 
-test("the scope button starts local, and every query names the scope it was asked in", () => {
+/* ---------- the scope switch ----------
+ *
+ * The scope lives inside the field-scope dropdown, one switch whose lit side
+ * is the whole site. The helpers open the dropdown the way a reader does and
+ * press the switch when it does not already name the scope asked for.
+ */
+
+/** The dropdown's scope switch. */
+function modeSwitch(page) {
+  return page.container.findAll(MODE_ITEM_CLASS)[0];
+}
+
+/** Open the dropdown if it is shut, then press the switch toward `name`. */
+function pressModeRadio(page, built, name) {
+  var button = page.container.findAll(FIELDS_CLASS)[0];
+  if (button.getAttribute("aria-expanded") !== "true") {
+    button.fire("click", { preventDefault() {} });
+  }
+  var mode = modeSwitch(page);
+  if (mode && mode.getAttribute("data-mode") !== name) {
+    mode.fire("click", { preventDefault() {} });
+  }
+  return {
+    mode: modeSwitch(page),
+    button: button,
+    built: built,
+  };
+}
+
+test("the scope switch starts local, and every query names the scope it was asked in", () => {
   withPage(function (page) {
     var built = build({
       container: page.container,
@@ -211,20 +241,24 @@ test("the scope button starts local, and every query names the scope it was aske
     built.view.open();
     type(built.view, page, "alpha");
 
-    var mode = page.container.findAll(MODE_CLASS)[0];
-    assert.ok(mode, "the field carries a scope button");
+    var mode = modeSwitch(page);
+    assert.ok(mode, "the dropdown carries a scope switch");
     assert.equal(
       mode.textContent,
       MODE_LOCAL_LABEL,
       "the default reads the document in view",
     );
-    assert.equal(mode.getAttribute("aria-pressed"), "false");
+    assert.equal(
+      mode.getAttribute("aria-checked"),
+      "false",
+      "the switch's dark side is the document in view",
+    );
     assert.deepEqual(built.calls.modes, [LOCAL_MODE]);
     assert.equal(built.view.mode(), LOCAL_MODE);
   });
 });
 
-test("pressing the scope button re-asks at once, in the scope just chosen", () => {
+test("pressing the scope switch re-asks at once, in the scope just chosen", () => {
   withPage(function (page) {
     var built = build({
       container: page.container,
@@ -235,16 +269,14 @@ test("pressing the scope button re-asks at once, in the scope just chosen", () =
     built.view.open();
     type(built.view, page, "alpha");
 
-    // A keystroke is still pending when the reader presses the button: the
+    // A keystroke is still pending when the reader presses the radio: the
     // switch must not leave that older query to be answered in the old scope.
     var input = built.view.input();
     input.value = "alph";
     input.fire("input", { target: input });
     assert.equal(page.pending(), 1, "a debounce is scheduled");
 
-    page.container
-      .findAll(MODE_CLASS)[0]
-      .fire("click", { preventDefault() {} });
+    var result = pressModeRadio(page, built, GLOBAL_MODE);
 
     assert.deepEqual(
       built.calls.modes,
@@ -263,13 +295,17 @@ test("pressing the scope button re-asks at once, in the scope just chosen", () =
     );
     assert.equal(built.view.mode(), GLOBAL_MODE);
 
-    var mode = page.container.findAll(MODE_CLASS)[0];
-    assert.equal(mode.textContent, MODE_GLOBAL_LABEL);
-    assert.equal(mode.getAttribute("aria-pressed"), "true");
+    assert.equal(result.mode.getAttribute("aria-checked"), "true");
+    assert.equal(result.mode.getAttribute("data-mode"), GLOBAL_MODE);
+    assert.equal(
+      result.mode.getAttribute("role"),
+      "switch",
+      "the scope reads as lit for the whole site, as a switch reads",
+    );
   });
 });
 
-test("pressing the scope button again returns to the local scope", () => {
+test("pressing the local switch back returns to the local scope", () => {
   withPage(function (page) {
     var built = build({
       container: page.container,
@@ -280,23 +316,20 @@ test("pressing the scope button again returns to the local scope", () => {
     built.view.open();
     type(built.view, page, "alpha");
 
-    var mode = page.container.findAll(MODE_CLASS)[0];
-    mode.fire("click", { preventDefault() {} });
-    mode.fire("click", { preventDefault() {} });
+    pressModeRadio(page, built, GLOBAL_MODE);
+    pressModeRadio(page, built, LOCAL_MODE);
 
     // The first entry is the typed query's own, asked in the scope it started in.
     assert.deepEqual(built.calls.modes, [LOCAL_MODE, GLOBAL_MODE, LOCAL_MODE]);
-    assert.equal(mode.textContent, MODE_LOCAL_LABEL);
-    assert.equal(mode.getAttribute("aria-pressed"), "false");
     assert.equal(built.view.mode(), LOCAL_MODE);
   });
 });
 
-// Regression: a press on the scope button left the focus on the button, so
+// Regression: a press on the scope switch left the focus on the switch, so
 // the arrow keys — bound to the field — no longer moved the selection and the
 // browser scrolled the page behind the fixed dialog instead. The field hands
 // the reader back after the press, the way the clear button already does.
-test("pressing the scope button hands the focus back to the field, so the arrows still answer", () => {
+test("pressing the scope switch hands the focus back to the field, so the arrows still answer", () => {
   withPage(function (page) {
     var built = build({
       container: page.container,
@@ -307,15 +340,13 @@ test("pressing the scope button hands the focus back to the field, so the arrows
     built.view.open();
     type(built.view, page, "alpha");
 
-    // The browser hands the focus to the button on the press, taking it from
+    // The browser hands the focus to the radio on the press, taking it from
     // the field; the fake page does not move the focus by itself, so the
     // gesture is modelled here — exactly the state the panel is asked to mend.
     var input = built.view.input();
     input.focused = false;
 
-    page.container
-      .findAll(MODE_CLASS)[0]
-      .fire("click", { preventDefault() {} });
+    pressModeRadio(page, built, GLOBAL_MODE);
 
     assert.ok(input.focused, "the field holds the focus again after the press");
 
@@ -334,9 +365,7 @@ test("an empty field makes the switch a change of mind, not a question", () => {
     var built = build({ container: page.container });
     built.view.open();
 
-    page.container
-      .findAll(MODE_CLASS)[0]
-      .fire("click", { preventDefault() {} });
+    pressModeRadio(page, built, GLOBAL_MODE);
 
     assert.deepEqual(
       built.calls.queries,
@@ -352,9 +381,7 @@ test("a query typed after the switch is asked in the scope in force", () => {
     var built = build({ container: page.container });
     built.view.open();
 
-    page.container
-      .findAll(MODE_CLASS)[0]
-      .fire("click", { preventDefault() {} });
+    pressModeRadio(page, built, GLOBAL_MODE);
     type(built.view, page, "alpha");
 
     assert.deepEqual(built.calls.modes, [GLOBAL_MODE]);
@@ -365,9 +392,7 @@ test("the scope survives closing and reopening the panel", () => {
   withPage(function (page) {
     var built = build({ container: page.container });
     built.view.open();
-    page.container
-      .findAll(MODE_CLASS)[0]
-      .fire("click", { preventDefault() {} });
+    pressModeRadio(page, built, GLOBAL_MODE);
     built.view.close();
     built.view.open();
 
@@ -377,8 +402,9 @@ test("the scope survives closing and reopening the panel", () => {
       "the reader was probably not done looking",
     );
     assert.equal(
-      page.container.findAll(MODE_CLASS)[0].textContent,
-      MODE_GLOBAL_LABEL,
+      modeSwitch(page).getAttribute("aria-checked"),
+      "true",
+      "the switch the panel came back with says so",
     );
   });
 });
@@ -1047,12 +1073,20 @@ test("the field scope starts on every field", () => {
       "the dropdown starts closed",
     );
     assert.equal(menu.hidden, true);
-    assert.equal(items.length, 6, "one toggle per searchable field");
+    var fieldToggles = items.filter(function (item) {
+      return item.getAttribute("data-field") !== null;
+    });
+    assert.equal(fieldToggles.length, 6, "one toggle per searchable field");
     assert.ok(
-      items.every(function (item) {
+      fieldToggles.every(function (item) {
         return item.getAttribute("aria-checked") === "true";
       }),
       "every field is checked while the scope filters nothing",
+    );
+    assert.equal(
+      page.container.findAll(MODE_ITEM_CLASS).length,
+      1,
+      "one scope switch above the toggles",
     );
   });
 });
@@ -1122,7 +1156,11 @@ test("every field can be unchecked, the last one included", () => {
     built.view.open();
     type(built.view, page, "alpha");
 
-    var items = page.container.findAll(FIELD_ITEM_CLASS);
+    var items = page.container
+      .findAll(FIELD_ITEM_CLASS)
+      .filter(function (item) {
+        return item.getAttribute("data-field") !== null;
+      });
     items.forEach(function (item) {
       item.fire("click", { preventDefault() {} });
     });
@@ -1249,16 +1287,26 @@ test("the clear button takes every field out of the scope", () => {
     built.view.open();
     type(built.view, page, "alpha");
 
-    var items = page.container.findAll(FIELD_ITEM_CLASS);
+    var items = page.container
+      .findAll(FIELD_ITEM_CLASS)
+      .filter(function (item) {
+        return item.getAttribute("data-field") !== null;
+      });
     items[0].fire("click", { preventDefault() {} });
     items[1].fire("click", { preventDefault() {} });
     assert.equal(built.view.fields().length, 4);
 
     var clear = page.container.findAll(FIELDS_CLEAR_CLASS)[0];
+    var actions = page.container.findAll(FIELDS_ACTIONS_CLASS)[0];
     assert.deepEqual(
       page.container.findAll(FIELDS_MENU_CLASS)[0].children.slice(-1),
-      [clear],
-      "the clear is a button of its own under the toggles, not one of them",
+      [actions],
+      "the actions are a row of their own under the toggles, not toggles",
+    );
+    assert.deepEqual(
+      actions.children.slice(),
+      [page.container.findAll(FIELDS_ALL_CLASS)[0], clear],
+      "the all and the clear share the row, the all leading",
     );
 
     clear.fire("click", { preventDefault() {} });
@@ -1278,6 +1326,60 @@ test("the clear button takes every field out of the scope", () => {
       built.calls.queries,
       ["alpha", "alpha", "alpha", "alpha"],
       "the clear is a scope change, and a scope change asks again",
+    );
+  });
+});
+
+test("the all button puts every field back into the scope", () => {
+  withPage(function (page) {
+    var built = build({
+      container: page.container,
+      answer() {
+        return [entry("a.md", "Alpha", "alpha")];
+      },
+    });
+    built.view.open();
+    type(built.view, page, "alpha");
+
+    var items = page.container
+      .findAll(FIELD_ITEM_CLASS)
+      .filter(function (item) {
+        return item.getAttribute("data-field") !== null;
+      });
+    items.forEach(function (item) {
+      item.fire("click", { preventDefault() {} });
+    });
+    assert.deepEqual(
+      built.view.fields(),
+      [],
+      "the reader narrowed the scope away first",
+    );
+
+    var all = page.container.findAll(FIELDS_ALL_CLASS)[0];
+    assert.equal(
+      all.textContent,
+      "All",
+      "the all wears its word, not a picture",
+    );
+    assert.equal(all.getAttribute("type"), "button");
+
+    all.fire("click", { preventDefault() {} });
+
+    assert.deepEqual(
+      built.view.fields(),
+      ["title", "categories", "tags", "text", "headings", "description"],
+      "the whole field set is back: the all is the clear's mirror",
+    );
+    assert.ok(
+      items.every(function (item) {
+        return item.getAttribute("aria-checked") === "true";
+      }),
+      "the toggles say so too",
+    );
+    assert.equal(
+      page.pending(),
+      0,
+      "the fill re-asks at once, cancelling any pause still pending",
     );
   });
 });
