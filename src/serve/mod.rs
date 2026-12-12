@@ -36,6 +36,7 @@ use reload::{RELOAD_PATH, inject_reload, sse_body};
 
 use crate::assets::mime_for;
 use crate::markdown::links::percent_decode;
+use crate::render::encode_chunk_id;
 use crate::writers::Artifact;
 
 /// The in-memory artifact store the server answers from.
@@ -316,6 +317,25 @@ fn serve_reload_channel(request: tiny_http::Request, hub: &Arc<ReloadHub>) {
         .expect("the SSE thread should spawn");
 }
 
+/// The bytes for one routed key, tolerating the two key shapes an artifact
+/// can carry.
+///
+/// The writers name pages chunks with `encode_chunk_id` — the percent-encoded
+/// form the browser fetches — while the routed key is percent-decoded (the
+/// form assets are stored under). A chunk lookup therefore tries the decoded
+/// key first and, when that misses and re-encoding changes the key, the
+/// encoded form the chunk was stored under.
+fn store_bytes(store: &MemoryStore, key: &str) -> Option<Vec<u8>> {
+    if let Some(bytes) = store.get(key) {
+        return Some(bytes);
+    }
+    let encoded = encode_chunk_id(key);
+    if encoded == key {
+        return None;
+    }
+    store.get(&encoded)
+}
+
 /// Build the response for an artifact entry, honouring one `Range` header.
 ///
 /// Returns `None` when the current artifact does not carry `key` — answered
@@ -328,7 +348,7 @@ fn store_response(
     request: &tiny_http::Request,
     head_only: bool,
 ) -> Option<Response<std::io::Cursor<Vec<u8>>>> {
-    let bytes = store.get(key)?;
+    let bytes = store_bytes(store, key)?;
     let ranged = request
         .headers()
         .iter()
@@ -474,6 +494,38 @@ mod tests {
             store.get("index.html").as_deref(),
             Some("<html>second</html>".as_bytes())
         );
+    }
+
+    #[test]
+    fn a_percent_encoded_chunk_is_found_through_its_decoded_key() {
+        let store = MemoryStore::new();
+        let mut artifact = Artifact::new();
+        // The key the writers store: `chunk_file_name("inbox/收集箱.md")`.
+        artifact.insert(
+            "pages/inbox/%E6%94%B6%E9%9B%86%E7%AE%B1.md.json",
+            "{\"v\":1}",
+        );
+        store.replace(artifact);
+
+        // The routed (decoded) key of the same URL.
+        let decoded = route_key("/pages/inbox/%E6%94%B6%E9%9B%86%E7%AE%B1.md.json");
+        assert_eq!(decoded, "pages/inbox/收集箱.md.json");
+        assert_eq!(store.get(&decoded), None);
+        assert_eq!(
+            store_bytes(&store, &decoded).as_deref(),
+            Some("{\"v\":1}".as_bytes())
+        );
+        // The encoded key still hits directly, as the URL spelled it.
+        assert_eq!(
+            store_bytes(&store, "pages/inbox/%E6%94%B6%E9%9B%86%E7%AE%B1.md.json").as_deref(),
+            Some("{\"v\":1}".as_bytes())
+        );
+    }
+
+    #[test]
+    fn a_missing_key_stays_missing_after_the_encoded_fallback() {
+        let store = MemoryStore::new();
+        assert_eq!(store_bytes(&store, "pages/absent.md.json"), None);
     }
 
     #[test]

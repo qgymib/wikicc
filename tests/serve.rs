@@ -267,6 +267,29 @@ fn a_pages_chunk_is_served_as_json() {
     );
 }
 
+/// A document whose id carries non-ASCII characters is served through the
+/// percent-encoded chunk URL the browser fetches — the encoded chunk name and
+/// the decoded route key must meet (regression: `收集箱.md` answered 404).
+#[test]
+fn a_non_ascii_chunk_is_served_through_its_encoded_url() {
+    let input = TempDir::new().expect("input dir");
+    std::fs::write(input.path().join("收集箱.md"), "# Inbox\n\n中文内容。\n")
+        .expect("the document should be written");
+
+    let process = start_serve(&input, "127.0.0.1:0", &[]);
+    let (status, head, body) = get(&process.url, "/pages/%E6%94%B6%E9%9B%86%E7%AE%B1.md.json");
+
+    assert_eq!(status, "200");
+    assert!(
+        header_value(&head, "Content-Type")
+            .unwrap_or_default()
+            .contains("json"),
+        "head: {head}"
+    );
+    let chunk = String::from_utf8(body).expect("the chunk is utf-8");
+    assert!(chunk.contains("Inbox"), "chunk: {}", &chunk[..200]);
+}
+
 #[test]
 fn a_missing_file_is_a_404() {
     let input = TempDir::new().expect("input dir");
