@@ -557,8 +557,8 @@ fn the_sidebar_holds_the_list_and_the_outline_under_their_switches() {
         "the outline's view fills the column like the list does: {shown}"
     );
 
-    // Three panels, one at a time: one body attribute picks the view the
-    // window shows, and the other two step out of the flow. The page's
+    // One panel per view, one at a time: one body attribute picks the view the
+    // window shows, and the other panels step out of the flow. The page's
     // markup carries no attribute at all — the local view is the state a
     // reader starts in — so every rule reads the negation, and a view the
     // window gains costs one rule, not a rewrite of the others'.
@@ -588,6 +588,15 @@ fn the_sidebar_holds_the_list_and_the_outline_under_their_switches() {
         declaration(backlinks_off, "display"),
         Some("none"),
         "the backlinks panel waits for its switch: {backlinks_off}"
+    );
+    let categories_off = rule_of(
+        css,
+        r#"body:not([data-graph-view="categories"]) #categories-panel {"#,
+    );
+    assert_eq!(
+        declaration(categories_off, "display"),
+        Some("none"),
+        "the categories panel waits for its switch: {categories_off}"
     );
 
     // The graph's fold attribute takes the whole floating window out, wherever

@@ -83,8 +83,8 @@
   border-color: var(--border-strong);
 }
 
-/* Three panels, one at a time: the body attribute `data-graph-view` picks
-   the view the window shows, and the other two step out of the flow. The
+/* One panel per view, one at a time: the body attribute `data-graph-view` picks
+   the view the window shows, and the other panels step out of the flow. The
    attribute is absent from the page's own markup — the local view is the
    state a reader starts in — so every rule reads the negation, and a view
    the window gains later costs one rule, not a rewrite of the others'. */
@@ -101,6 +101,10 @@ body:not([data-graph-view="backlinks"]) #backlinks-panel {
 }
 
 body:not([data-graph-view="tags"]) #tags-panel {
+  display: none;
+}
+
+body:not([data-graph-view="categories"]) #categories-panel {
   display: none;
 }
 
