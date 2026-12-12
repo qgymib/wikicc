@@ -8,9 +8,9 @@
  * titles come from the same payload, so the panel can name a document the
  * reader has not opened yet.
  *
- * A row answers with the tag it carries — selecting one filters the
- * document list, and the same selection unfolds the tag's documents here;
- * the composition root owns the selection, the panel only draws it.
+ * A row answers with the tag it carries — selecting one unfolds the tag's
+ * documents here; whether the document list follows is the composition
+ * root's call, not the panel's.
  *
  * `docsOfTag` is pure and testable; `createTagsPanel` only builds DOM nodes
  * with `document.createElement` and `textContent`, so tags and titles can

@@ -323,24 +323,32 @@ export function start() {
   });
 
   /**
-   * The tag aggregation, and the one selection it answers to.
+   * The tag aggregation, and the two states it answers to.
    *
-   * `activeTag` is the composition root's own state: the panel draws it, the
-   * document list filters through it, and every answer — a row in the panel,
-   * a chip in the article — walks the same path. Selecting the selected tag
-   * again puts the filter away.
+   * `activeTag` is the panel's unfolded tag: the panel draws it, nothing
+   * else follows it. `filteredTag` is the filter a chip in the article put
+   * on the document list; the navigation keeps that filter while the reader
+   * moves between documents. Selecting the selected tag again puts the
+   * selection away.
    */
   var activeTag = null;
+  var filteredTag = null;
 
-  /** The ids the document list keeps while `activeTag` filters it. */
+  /** The ids the document list keeps while `filteredTag` filters it. */
   function docFilter() {
-    return activeTag ? Tags.docsOfTag(bundleTags, activeTag) : null;
+    return filteredTag ? Tags.docsOfTag(bundleTags, filteredTag) : null;
   }
 
   /** Select `tag`, or put the selection away when it was the one selected. */
-  function setTagFilter(tag) {
+  function setTagSelection(tag) {
     activeTag = activeTag === tag ? null : tag || null;
     tagsPanel.render(activeTag);
+  }
+
+  /** Like `setTagSelection`, and the document list follows the filter too. */
+  function setTagFilter(tag) {
+    filteredTag = activeTag === tag ? null : tag || null;
+    setTagSelection(tag);
     var current = navigation ? navigation.currentDoc() : null;
     docList.render(docFilter(), current ? current.id : null);
   }
@@ -348,13 +356,14 @@ export function start() {
   // The floating window's fourth view: the tags the build collected, each
   // row answering with the tag it carries. Drawn once at the start — the
   // aggregation never changes while the page is up — and redrawn only when
-  // a selection moves.
+  // a selection moves. A row only unfolds its tag here; the document list
+  // keeps whatever state it already has.
   var tagsPanel = Tags.createTagsPanel({
     container: document.getElementById("tags"),
     docs: docs,
     tags: bundleTags,
     onSelect: function (tag) {
-      setTagFilter(tag);
+      setTagSelection(tag);
     },
     onNavigate: function (id) {
       navigation.navigate(id, null);

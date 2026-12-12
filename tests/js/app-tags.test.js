@@ -2,11 +2,11 @@
  * Tests for the reader's tag aggregation wiring (`src/web/js/app.js` and
  * the composed shell).
  *
- * The tags panel is the floating window's fourth view, and one selection
- * answers everywhere: a row in the panel filters the document list and
- * unfolds the tag's documents, a chip in the article answers the same way
- * and brings both surfaces into view, and a navigation keeps the filter the
- * reader chose. The page itself comes from `./helpers/app-fixture.js`.
+ * The tags panel is the floating window's fourth view. A row in the panel
+ * only unfolds its tag's documents — the document list keeps whatever state
+ * it already has — while a chip in the article also filters the list and
+ * brings both surfaces into view. The page itself comes from
+ * `./helpers/app-fixture.js`.
  */
 
 import test from "node:test";
@@ -137,7 +137,7 @@ test("a payload without tags renders the empty message", () => {
   });
 });
 
-test("selecting a tag filters the document list and unfolds it in the panel", () => {
+test("selecting a tag unfolds it in the panel and leaves the document list alone", () => {
   withSession({ hash: "#/doc/index.md", tags: TAGS }, (session) => {
     startSession();
 
@@ -146,8 +146,8 @@ test("selecting a tag filters the document list and unfolds it in the panel", ()
     let rows = tagRows(session.shell);
     assert.equal(
       countLinks(session.shell.get("doc-list")),
-      1,
-      "only the document the tag names survives the filter",
+      2,
+      "the document list keeps every entry it had",
     );
     assert.equal(rows[0].getAttribute("aria-expanded"), "true");
     assert.equal(
@@ -162,14 +162,14 @@ test("selecting a tag filters the document list and unfolds it in the panel", ()
     assert.equal(
       countLinks(session.shell.get("doc-list")),
       2,
-      "selecting the selected tag puts the filter away",
+      "putting the selection away leaves the list alone too",
     );
     assert.equal(countLinks(session.shell.get("tags")), 0);
     assert.equal(rows[0].getAttribute("aria-expanded"), "false");
   });
 });
 
-test("a navigation keeps the filter the reader chose", () => {
+test("a navigation keeps whatever state the document list already had", () => {
   withSession({ hash: "#/doc/index.md", tags: TAGS }, (session) => {
     startSession();
 
@@ -178,13 +178,13 @@ test("a navigation keeps the filter the reader chose", () => {
 
     assert.equal(
       countLinks(session.shell.get("doc-list")),
-      1,
-      "the filter survives the navigation",
+      2,
+      "the panel's selection did not filter the list, navigation keeps it whole",
     );
     assert.equal(
       activeEntry(session.shell).textContent,
       "Intro",
-      "the document the reader reached is the one the filter keeps",
+      "the document the reader reached is the one the list shows",
     );
   });
 });
