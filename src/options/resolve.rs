@@ -220,27 +220,27 @@ impl Options {
     }
 }
 
-/// Reject a `--serve` request whose `format` or `out` was named by any source.
+/// Reject a `--serve` request whose command line named `format` or `out`.
 ///
 /// Serving builds into memory and answers HTTP from there: there is no output
-/// artifact to pick a `format` for and no output directory to write, so an
-/// explicit value — command line, `WIKICC_*` environment or `.wikicc.json` —
-/// is a contradiction the user must resolve, whatever its source. The check
+/// artifact to pick a `format` for and no output directory to write, so a
+/// value typed on the command line is a contradiction the user must resolve.
+/// A `format` or `out` that only persists in `.wikicc.json` or the
+/// `WIKICC_*` environment is ignored instead: serve is the live-preview
+/// entry, and the persisted fields are simply not consumed there. The check
 /// runs before the first build, so nothing is built or served for a
 /// contradictory request.
 pub fn validate_serve_conflicts(request: &Request) -> Result<()> {
-    let env = crate::env::settings()?;
-    let file = crate::config::load(&request.input)?.settings;
     let cli = &request.settings;
 
-    if cli.format.is_some() || env.format.is_some() || file.format.is_some() {
+    if cli.format.is_some() {
         return Err(Error::InvalidInput(
             "'format' cannot be combined with --serve: serving has no output artifact; \
              the site is built into memory in the pages layout"
                 .to_string(),
         ));
     }
-    if cli.out.is_some() || env.out.is_some() || file.out.is_some() {
+    if cli.out.is_some() {
         return Err(Error::InvalidInput(
             "'out' cannot be combined with --serve: serving writes nothing to disk".to_string(),
         ));

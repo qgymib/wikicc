@@ -1081,22 +1081,46 @@ fn serve_and_format_are_mutually_exclusive() {
         ));
 }
 
-/// The mutual exclusion holds whatever source names the setting: the
-/// configuration file too.
+/// A `format` persisted in the configuration file does not contradict
+/// `--serve`: the persisted fields are ignored while serving, so the server
+/// comes up normally.
 #[test]
-fn a_configured_format_conflicts_with_serve() {
+fn a_configured_format_is_ignored_while_serving() {
+    use std::io::BufRead;
+
     let dir = fixture();
     std::fs::write(dir.path().join(".wikicc.json"), r#"{"format": "pages"}"#)
         .expect("write config");
 
-    wikicc()
+    let mut command = std::process::Command::new(cargo_bin("wikicc"));
+    command
         .arg(dir.path())
-        .arg("--serve")
-        .assert()
-        .code(1)
-        .stderr(predicate::str::contains(
-            "'format' cannot be combined with --serve",
-        ));
+        .arg("--serve=127.0.0.1:0")
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let mut child = command.spawn().expect("wikicc should start");
+    let stdout = child.stdout.take().expect("stdout is piped");
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let lines = std::io::BufReader::new(stdout);
+        for line in lines.lines().map_while(Result::ok) {
+            if line.starts_with("serving ") {
+                let _ = sender.send(());
+                break;
+            }
+        }
+    });
+
+    receiver
+        .recv_timeout(std::time::Duration::from_secs(30))
+        .expect("the serving line should arrive before the deadline");
+    let _ = child.kill();
+    let _ = child.wait();
+
+    assert!(
+        !dir.path().join("dist").exists(),
+        "serve mode must not create the default output directory"
+    );
 }
 
 /// `--serve` and `--out` are contradictions: serving writes nothing to disk.
@@ -1114,18 +1138,43 @@ fn serve_and_out_are_mutually_exclusive() {
         ));
 }
 
-/// The `out` mutual exclusion holds for the environment source too.
+/// An `out` persisted in the environment does not contradict `--serve`: the
+/// persisted fields are ignored while serving, so the server comes up
+/// normally.
 #[test]
-fn an_environment_out_conflicts_with_serve() {
+fn an_environment_out_is_ignored_while_serving() {
+    use std::io::BufRead;
+
     let dir = fixture();
 
-    wikicc()
+    let mut command = std::process::Command::new(cargo_bin("wikicc"));
+    command
         .arg(dir.path())
-        .arg("--serve")
+        .arg("--serve=127.0.0.1:0")
         .env("WIKICC_OUT", "elsewhere")
-        .assert()
-        .code(1)
-        .stderr(predicate::str::contains(
-            "'out' cannot be combined with --serve",
-        ));
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let mut child = command.spawn().expect("wikicc should start");
+    let stdout = child.stdout.take().expect("stdout is piped");
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let lines = std::io::BufReader::new(stdout);
+        for line in lines.lines().map_while(Result::ok) {
+            if line.starts_with("serving ") {
+                let _ = sender.send(());
+                break;
+            }
+        }
+    });
+
+    receiver
+        .recv_timeout(std::time::Duration::from_secs(30))
+        .expect("the serving line should arrive before the deadline");
+    let _ = child.kill();
+    let _ = child.wait();
+
+    assert!(
+        !dir.path().join("elsewhere").exists(),
+        "serve mode must not write the configured output directory"
+    );
 }
