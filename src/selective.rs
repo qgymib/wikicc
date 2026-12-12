@@ -24,7 +24,7 @@ use crate::assets::ASSET_PLACEHOLDER_PREFIX;
 use crate::error::{Error, Result};
 use crate::options::normalize_candidate;
 use crate::scan::Diagnostic;
-use crate::site::{SiteBuild, Stats, build_tags};
+use crate::site::{SiteBuild, Stats, build_categories, build_tags};
 use crate::writers::placeholder_hashes;
 
 /// Shrink `build` to the documents `selection` names plus, at deeper
@@ -136,6 +136,18 @@ fn prune(build: &mut SiteBuild, keep: &BTreeSet<String>, favicon_href: &str) {
         .flat_map(|doc| doc.tags.iter().cloned().map(|tag| (tag, doc.id.clone())))
         .collect();
     build.bundle.tags = build_tags(&tag_pairs);
+    let category_pairs: Vec<(String, String)> = build
+        .bundle
+        .docs
+        .iter()
+        .flat_map(|doc| {
+            doc.categories
+                .iter()
+                .cloned()
+                .map(|category| (category, doc.id.clone()))
+        })
+        .collect();
+    build.bundle.categories = build_categories(&category_pairs);
 
     let favicon_hash = favicon_href
         .strip_prefix(ASSET_PLACEHOLDER_PREFIX)

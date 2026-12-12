@@ -31,6 +31,7 @@
 import * as AssetLinks from "./asset-links.js";
 import * as Backlinks from "./backlinks.js";
 import * as Banner from "./banner.js";
+import * as Categories from "./categories.js";
 import * as DocList from "./doc-list.js";
 import * as DocStore from "./doc-store.js";
 import * as GraphView from "./graph-view.js";
@@ -145,6 +146,8 @@ function localizeShellCopy() {
   name("backlinks", "aria-label", t("shell.backlinksAria"));
   say("tags-heading", t("shell.tagsHeading"));
   name("tags", "aria-label", t("shell.tagsAria"));
+  say("categories-heading", t("shell.categoriesHeading"));
+  name("categories", "aria-label", t("shell.categoriesAria"));
   name("search-toggle", "aria-label", t("shell.search"));
   name("search-toggle", "title", t("shell.searchTitle"));
   name("theme-toggle", "aria-label", t("shell.theme"));
@@ -157,6 +160,8 @@ function localizeShellCopy() {
   name("backlinks-toggle", "title", t("shell.showBacklinks"));
   name("tags-toggle", "aria-label", t("shell.showTags"));
   name("tags-toggle", "title", t("shell.showTags"));
+  name("categories-toggle", "aria-label", t("shell.showCategories"));
+  name("categories-toggle", "title", t("shell.showCategories"));
 }
 
 /** Theme the operating system asks for. */
@@ -215,6 +220,11 @@ export function start() {
   // predates the key — or a manifest that never carried one — reads as no
   // tags at all.
   var bundleTags = Array.isArray(bundle.tags) ? bundle.tags : [];
+  // The category aggregation, mirrored from the front matter the same way
+  // the tags are. A payload that predates the key reads as no categories.
+  var bundleCategories = Array.isArray(bundle.categories)
+    ? bundle.categories
+    : [];
   // The document the reader opens at an empty or unknown address, from the
   // `home` key of .wikicc.json; anything else falls back to the first one.
   var home = typeof bundle.home === "string" ? bundle.home : null;
@@ -275,6 +285,7 @@ export function start() {
   var graphGlobalToggle = document.getElementById("graph-global-toggle");
   var backlinksToggle = document.getElementById("backlinks-toggle");
   var tagsToggle = document.getElementById("tags-toggle");
+  var categoriesToggle = document.getElementById("categories-toggle");
   var outlineToggle = document.getElementById("outline-toggle");
   // The floating window the graph's two panels live in: a press outside it
   // folds the window (see `createPanels`).
@@ -329,13 +340,18 @@ export function start() {
    * else follows it. `filteredTag` is the filter a chip in the article put
    * on the document list; the navigation keeps that filter while the reader
    * moves between documents. Selecting the selected tag again puts the
-   * selection away.
+   * selection away. The category states below answer the same way, and the
+   * two filters are exclusive: choosing one puts the other away, so the
+   * document list never answers to two filters at once.
    */
   var activeTag = null;
   var filteredTag = null;
 
-  /** The ids the document list keeps while `filteredTag` filters it. */
+  /** The ids the document list keeps while a filter narrows it. */
   function docFilter() {
+    if (filteredCategory) {
+      return Categories.docsOfCategory(bundleCategories, filteredCategory);
+    }
     return filteredTag ? Tags.docsOfTag(bundleTags, filteredTag) : null;
   }
 
@@ -348,16 +364,23 @@ export function start() {
   /** Like `setTagSelection`, and the document list follows the filter too. */
   function setTagFilter(tag) {
     filteredTag = activeTag === tag ? null : tag || null;
+    if (filteredTag) {
+      filteredCategory = null;
+      activeCategory = null;
+      categoriesPanel.render(null);
+    }
     setTagSelection(tag);
     var current = navigation ? navigation.currentDoc() : null;
     docList.render(docFilter(), current ? current.id : null);
   }
 
-  // The floating window's fourth view: the tags the build collected, each
-  // row answering with the tag it carries. Drawn once at the start — the
-  // aggregation never changes while the page is up — and redrawn only when
-  // a selection moves. A row only unfolds its tag here; the document list
-  // keeps whatever state it already has.
+  /**
+   * The floating window's fourth view: the tags the build collected, each
+   * row answering with the tag it carries. Drawn once at the start — the
+   * aggregation never changes while the page is up — and redrawn only when
+   * a selection moves. A row only unfolds its tag here; the document list
+   * keeps whatever state it already has.
+   */
   var tagsPanel = Tags.createTagsPanel({
     container: document.getElementById("tags"),
     docs: docs,
@@ -370,6 +393,50 @@ export function start() {
     },
   });
   tagsPanel.render(null);
+
+  /** The categories view's own pair of states, the tag states' mirror. */
+  var activeCategory = null;
+  var filteredCategory = null;
+
+  /** Select `category`, or put the selection away when it was the one selected. */
+  function setCategorySelection(category) {
+    activeCategory = activeCategory === category ? null : category || null;
+    categoriesPanel.render(activeCategory);
+  }
+
+  /**
+   * Like `setCategorySelection`, and the document list follows the filter
+   * too: a category filter puts the tag filter away, so one filter speaks
+   * for the list at any moment.
+   */
+  function setCategoryFilter(category) {
+    filteredCategory = activeCategory === category ? null : category || null;
+    if (filteredCategory) {
+      filteredTag = null;
+      activeTag = null;
+      tagsPanel.render(null);
+    }
+    setCategorySelection(category);
+    var current = navigation ? navigation.currentDoc() : null;
+    docList.render(docFilter(), current ? current.id : null);
+  }
+
+  // The floating window's fifth view: the categories the build collected
+  // from the front matter, each row answering with the category it carries.
+  // Drawn once at the start and redrawn only when a selection moves, the
+  // same way the tags panel is.
+  var categoriesPanel = Categories.createCategoriesPanel({
+    container: document.getElementById("categories"),
+    docs: docs,
+    categories: bundleCategories,
+    onSelect: function (category) {
+      setCategoryFilter(category);
+    },
+    onNavigate: function (id) {
+      navigation.navigate(id, null);
+    },
+  });
+  categoriesPanel.render(null);
 
   var toc = Toc.createToc({
     container: document.getElementById("toc"),
@@ -496,6 +563,7 @@ export function start() {
     graphGlobalToggle: graphGlobalToggle,
     backlinksToggle: backlinksToggle,
     tagsToggle: tagsToggle,
+    categoriesToggle: categoriesToggle,
     session: session,
     globalGraph: globalGraph,
     inspector: inspector,

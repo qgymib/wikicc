@@ -212,6 +212,11 @@ pub(crate) struct DocFrontMatter {
     pub tags: Vec<String>,
     /// A `tags` key existed but its value cannot become a list of names.
     pub tags_rejected: bool,
+    /// Front matter `categories`, normalized like tags: trimmed, a leading
+    /// `#` stripped, empties dropped, first occurrences kept.
+    pub categories: Vec<String>,
+    /// A `categories` key existed but its value cannot become a list of names.
+    pub categories_rejected: bool,
 }
 
 /// The front matter metadata and title a document asks for.
@@ -275,6 +280,16 @@ enum TagsValue {
     Rejected,
 }
 
+/// What a front matter `categories` key comes to.
+enum CategoriesValue {
+    /// The key is missing or explicitly null: no opinion.
+    Absent,
+    /// The value became a list of category names.
+    Categories(Vec<String>),
+    /// The key existed but the value cannot become a list of names.
+    Rejected,
+}
+
 /// Every metadata field out of a front matter mapping, each with its own
 /// verdict: a field the author named but that cannot become what it promises
 /// is rejected, not guessed at.
@@ -305,6 +320,11 @@ fn front_matter_fields(mapping: &Mapping) -> DocFrontMatter {
         TagsValue::Tags(names) => found.tags = names,
         TagsValue::Rejected => found.tags_rejected = true,
         TagsValue::Absent => {}
+    }
+    match categories_value(mapping) {
+        CategoriesValue::Categories(names) => found.categories = names,
+        CategoriesValue::Rejected => found.categories_rejected = true,
+        CategoriesValue::Absent => {}
     }
 
     found
@@ -381,6 +401,28 @@ fn tags_value(mapping: &Mapping) -> TagsValue {
                 TagsValue::Tags(normalized_tag_name(&text).into_iter().collect())
             }
             _ => TagsValue::Rejected,
+        },
+    }
+}
+
+/// The `categories` value of a front matter mapping.
+///
+/// Categories normalize exactly like tags — trimmed, one leading `#`
+/// stripped and empties dropped, first occurrences kept — and a bare
+/// scalar is tolerated as a one-name list; a mapping, or a composite
+/// element anywhere in the sequence, rejects the whole field.
+fn categories_value(mapping: &Mapping) -> CategoriesValue {
+    match mapping.get(Value::from("categories")) {
+        None | Some(Value::Null) => CategoriesValue::Absent,
+        Some(Value::Sequence(items)) => match tag_names(items) {
+            Some(names) => CategoriesValue::Categories(names),
+            None => CategoriesValue::Rejected,
+        },
+        Some(value) => match scalar_text(value) {
+            TextValue::Text(text) => {
+                CategoriesValue::Categories(normalized_tag_name(&text).into_iter().collect())
+            }
+            _ => CategoriesValue::Rejected,
         },
     }
 }
@@ -894,6 +936,42 @@ mod tests {
         let mapped = document_front_matter("---\ntags: {a: b}\n---\n\n# Heading\n");
         assert!(mapped.tags.is_empty());
         assert!(mapped.tags_rejected);
+    }
+
+    #[test]
+    fn categories_normalize_dedupe_and_accept_list_shapes() {
+        let inline = document_front_matter(
+            "---\ncategories: [rust, \"#rust\", Tech , \"\", go]\n---\n\n# Heading\n",
+        );
+        assert_eq!(inline.categories, ["rust", "Tech", "go"]);
+        assert!(!inline.categories_rejected);
+
+        let block =
+            document_front_matter("---\ncategories:\n  - rust\n  - \"#guide\"\n---\n\n# Heading\n");
+        assert_eq!(block.categories, ["rust", "guide"]);
+
+        let one = document_front_matter("---\ncategories: \"#solo\"\n---\n\n# Heading\n");
+        assert_eq!(one.categories, ["solo"]);
+        assert!(!one.categories_rejected);
+
+        let none = document_front_matter("---\ncategories: []\n---\n\n# Heading\n");
+        assert!(none.categories.is_empty());
+        assert!(!none.categories_rejected);
+    }
+
+    #[test]
+    fn composite_categories_reject_the_whole_field() {
+        let nested = document_front_matter("---\ncategories: [rust, [inner]]\n---\n\n# Heading\n");
+        assert!(nested.categories.is_empty());
+        assert!(nested.categories_rejected);
+
+        let mapped = document_front_matter("---\ncategories: {a: b}\n---\n\n# Heading\n");
+        assert!(mapped.categories.is_empty());
+        assert!(mapped.categories_rejected);
+
+        let missing = document_front_matter("---\ntitle: T\ncategories:\n---\n\n# Heading\n");
+        assert!(missing.categories.is_empty());
+        assert!(!missing.categories_rejected);
     }
 
     #[test]

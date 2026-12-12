@@ -55,7 +55,8 @@ use crate::markdown::highlight::{light_theme_css, theme_css};
 use crate::markdown::sections::Block;
 use crate::markdown::toc::TocEntry;
 use crate::site::{
-    Edge, EncryptedBlob, PAYLOAD_FORMAT_VERSION, SiteBundle, Stats, TagEntry, flatten_headings,
+    CategoryEntry, Edge, EncryptedBlob, PAYLOAD_FORMAT_VERSION, SiteBundle, Stats, TagEntry,
+    flatten_headings,
 };
 
 /// Page skeleton, with the four template variables below.
@@ -270,12 +271,21 @@ struct Manifest<'a> {
     /// tags must not wait on any chunk, exactly like the link graph.
     #[serde(skip_serializing_if = "no_tags")]
     tags: &'a [TagEntry],
+    /// The category aggregation, absent when the site carries no categories —
+    /// browsing categories must not wait on any chunk, exactly like the tags.
+    #[serde(skip_serializing_if = "no_categories")]
+    categories: &'a [CategoryEntry],
     stats: &'a Stats,
 }
 
 /// Whether a manifest's tag aggregation carries nothing, for `skip_serializing_if`.
 fn no_tags(tags: &&[TagEntry]) -> bool {
     tags.is_empty()
+}
+
+/// Whether a manifest's category aggregation carries nothing, for `skip_serializing_if`.
+fn no_categories(categories: &&[CategoryEntry]) -> bool {
+    categories.is_empty()
 }
 
 /// One document as the chunk file carries it.
@@ -446,6 +456,7 @@ pub fn render_pages(bundle: &SiteBundle, favicon: &str) -> Result<RenderedPages>
             .collect(),
         edges: &bundle.edges,
         tags: &bundle.tags,
+        categories: &bundle.categories,
         stats: &bundle.stats,
     };
     let payload = escape_json_for_script(

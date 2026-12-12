@@ -250,3 +250,107 @@ body:not([data-graph-view="tags"]) #tags-panel {
   color: var(--text-dim);
   font-size: 13px;
 }
+
+/* The categories list borrows the tags' row language whole: a category row
+   is a control too, its name carries no `#` prefix — a category is a
+   declared label, not a written marker — and the selection wears the same
+   accent language, so the three lists read as one family. */
+.categories ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.category-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: 13.5px;
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    color 160ms ease,
+    background 160ms ease;
+}
+
+.category-name:hover,
+.category-name:focus-visible {
+  color: var(--text);
+  background: var(--bg-hover);
+}
+
+.category-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.category-name .category-label {
+  color: var(--accent-alt);
+  font-weight: 500;
+}
+
+.category-name:hover .category-label,
+.category-name:focus-visible .category-label,
+.category-name[aria-expanded="true"] .category-label {
+  color: var(--text);
+}
+
+.category-count {
+  flex: none;
+  margin-left: auto;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--bg-hover);
+  color: var(--text-dim);
+  font-size: 11px;
+  line-height: 1.8;
+}
+
+.category-name[aria-expanded="true"] {
+  background: var(--accent-soft);
+  box-shadow: inset 3px 0 0 0 var(--accent);
+}
+
+.category-docs {
+  padding: 0 0 4px 14px;
+}
+
+.category-doc {
+  display: block;
+  padding: 5px 8px;
+  border-radius: var(--radius-sm);
+  color: var(--text-dim);
+  font-size: 13px;
+  line-height: 1.4;
+  text-decoration: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition:
+    color 160ms ease,
+    background 160ms ease,
+    transform 160ms ease;
+}
+
+.category-doc:hover,
+.category-doc:focus-visible {
+  color: var(--text);
+  background: var(--bg-hover);
+  transform: translateX(2px);
+}
+
+.categories-empty {
+  margin: 4px 0 0;
+  color: var(--text-dim);
+  font-size: 13px;
+}

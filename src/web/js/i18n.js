@@ -42,6 +42,8 @@ var EN = {
   "shell.backlinksAria": "Backlinks",
   "shell.tagsHeading": "Tags",
   "shell.tagsAria": "Tags",
+  "shell.categoriesHeading": "Categories",
+  "shell.categoriesAria": "Categories",
   "shell.search": "Search documents",
   "shell.searchTitle": "Search documents (Ctrl+F)",
   "shell.theme": "Switch colour theme",
@@ -49,6 +51,7 @@ var EN = {
   "shell.showLocalGraph": "Show local graph",
   "shell.showBacklinks": "Show backlinks",
   "shell.showTags": "Show tags",
+  "shell.showCategories": "Show categories",
 
   /* The composition root: theme, the pages-format banner, the stats line. */
   "theme.dark": "Switch to dark theme",
@@ -83,6 +86,8 @@ var EN = {
   "panels.backlinks.hide": "Hide backlinks",
   "panels.tags.show": "Show tags",
   "panels.tags.hide": "Hide tags",
+  "panels.categories.show": "Show categories",
+  "panels.categories.hide": "Hide categories",
 
   /* Document list, navigation and outline. */
   "docList.rootGroup": "Documents",
@@ -102,6 +107,8 @@ var EN = {
   "backlinks.empty": "No documents link to this one.",
   "tags.empty": "No tags yet.",
   "tags.browseTitle": "Browse this tag",
+  "categories.empty": "No categories yet.",
+  "categories.browseTitle": "Browse this category",
 
   /* The missing-chapter banner. */
   "banner.dismiss": "Dismiss",
@@ -235,6 +242,8 @@ var ZH = {
   "shell.backlinksAria": "反向链接",
   "shell.tagsHeading": "标签",
   "shell.tagsAria": "标签",
+  "shell.categoriesHeading": "分类",
+  "shell.categoriesAria": "分类",
   "shell.search": "搜索文档",
   "shell.searchTitle": "搜索文档（Ctrl+F）",
   "shell.theme": "切换颜色主题",
@@ -242,6 +251,7 @@ var ZH = {
   "shell.showLocalGraph": "显示本篇关系图",
   "shell.showBacklinks": "显示反向链接",
   "shell.showTags": "显示标签",
+  "shell.showCategories": "显示分类",
 
   "theme.dark": "切换到深色主题",
   "theme.light": "切换到浅色主题",
@@ -273,6 +283,8 @@ var ZH = {
   "panels.backlinks.hide": "隐藏反向链接",
   "panels.tags.show": "显示标签",
   "panels.tags.hide": "隐藏标签",
+  "panels.categories.show": "显示分类",
+  "panels.categories.hide": "隐藏分类",
 
   "docList.rootGroup": "文档",
   "docList.empty": "没有匹配的文档",
@@ -288,6 +300,8 @@ var ZH = {
   "backlinks.empty": "没有文档链接到此文档。",
   "tags.empty": "暂无标签。",
   "tags.browseTitle": "浏览此标签",
+  "categories.empty": "暂无分类。",
+  "categories.browseTitle": "浏览此分类",
 
   "banner.dismiss": "关闭",
   "banner.chapterLead": "未找到章节：",

@@ -82,6 +82,13 @@ pub struct DocModel {
     /// stripped like the body they once described.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
+    /// Front matter `categories`, normalized like tags, in first-occurrence
+    /// order.
+    ///
+    /// Absent from the JSON when no category was declared, and emptied for
+    /// sealed documents like the other body-describing fields.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub categories: Vec<String>,
     /// Rendered body HTML, with links rewritten to hash routes and assets
     /// addressed by their opaque placeholder.
     pub html: String,
@@ -133,6 +140,21 @@ pub struct TagEntry {
     /// Tag name as the author wrote it after the `#`.
     pub tag: String,
     /// Ids of the documents that carry the tag, in id (scan) order.
+    pub docs: Vec<String>,
+}
+
+/// One front matter category and the documents that carry it.
+///
+/// The aggregation lists the category's documents in id order (the payload's
+/// scan order), so the reader can browse or filter by category without
+/// recomputing anything. The list is absent from the JSON when the site
+/// carries no categories at all — the bundle field is skipped then — so a
+/// site without categories serialises exactly as before the feature existed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CategoryEntry {
+    /// Category name as the author wrote it after normalization.
+    pub category: String,
+    /// Ids of the documents that carry the category, in id (scan) order.
     pub docs: Vec<String>,
 }
 
@@ -209,6 +231,14 @@ pub struct SiteBundle {
     /// feature — and a payload that predates the key still parses.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<TagEntry>,
+    /// Category aggregation, sorted by category name; each entry's documents
+    /// follow id order.
+    ///
+    /// Absent from the JSON when no document carries a category, so a site
+    /// without categories serialises byte-identically to a build that never
+    /// heard of the feature — and a payload that predates the key still parses.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub categories: Vec<CategoryEntry>,
     /// Document and asset counters.
     pub stats: Stats,
 }
@@ -333,6 +363,29 @@ pub fn build_tags(pairs: &[(String, String)]) -> Vec<TagEntry> {
         .collect()
 }
 
+/// Fold the documents' declared categories into the payload's aggregation.
+///
+/// The same deterministic fold as [`build_tags`] — a [`BTreeMap`] keyed by
+/// the category name with a [`BTreeSet`] of document ids — so the entries
+/// come out sorted by category and each entry's documents by id.
+pub fn build_categories(pairs: &[(String, String)]) -> Vec<CategoryEntry> {
+    let mut aggregated: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for (category, doc) in pairs {
+        aggregated
+            .entry(category.as_str())
+            .or_default()
+            .insert(doc.as_str());
+    }
+
+    aggregated
+        .into_iter()
+        .map(|(category, docs)| CategoryEntry {
+            category: category.to_string(),
+            docs: docs.into_iter().map(str::to_string).collect(),
+        })
+        .collect()
+}
+
 /// Heading texts of `toc`, depth first, joined with single spaces.
 ///
 /// This is the build-side twin of the reader's `headingsText` in
@@ -410,6 +463,7 @@ pub fn build_site(title: &str, root: &Path, docs: &[SourceDoc]) -> SiteBuild {
                     date: doc.metadata.date.clone(),
                     author: doc.metadata.author.clone(),
                     tags: doc.metadata.tags.clone(),
+                    categories: doc.metadata.categories.clone(),
                     html: rendered.html,
                     toc: rendered.toc,
                     blocks: rendered.blocks,
@@ -424,6 +478,7 @@ pub fn build_site(title: &str, root: &Path, docs: &[SourceDoc]) -> SiteBuild {
     let mut front_matters: Vec<Option<String>> = Vec::with_capacity(docs.len());
     let mut links: Vec<(String, String)> = Vec::new();
     let mut tag_pairs: Vec<(String, String)> = Vec::new();
+    let mut category_pairs: Vec<(String, String)> = Vec::new();
 
     for (doc, outcome) in docs.iter().zip(outcomes) {
         links.extend(
@@ -438,6 +493,12 @@ pub fn build_site(title: &str, root: &Path, docs: &[SourceDoc]) -> SiteBuild {
                 .iter()
                 .map(|tag| (tag.clone(), doc.id.clone())),
         );
+        category_pairs.extend(
+            doc.metadata
+                .categories
+                .iter()
+                .map(|category| (category.clone(), doc.id.clone())),
+        );
         front_matters.push(outcome.front_matter);
         models.push(outcome.model);
         context.merge(outcome.resolved);
@@ -445,6 +506,7 @@ pub fn build_site(title: &str, root: &Path, docs: &[SourceDoc]) -> SiteBuild {
 
     let edges = build_edges(&links);
     let tags = build_tags(&tag_pairs);
+    let categories = build_categories(&category_pairs);
     let (assets, diagnostics) = context.into_parts();
     let stats = Stats {
         documents: models.len(),
@@ -463,6 +525,7 @@ pub fn build_site(title: &str, root: &Path, docs: &[SourceDoc]) -> SiteBuild {
             docs: models,
             edges,
             tags,
+            categories,
             stats,
         },
         front_matters,
@@ -1057,6 +1120,128 @@ mod tests {
     }
 
     #[test]
+    fn categories_aggregate_in_deterministic_order() {
+        let pairs = pairs(&[
+            ("Reference", "b.md"),
+            ("Reference", "a.md"),
+            ("Reference", "a.md"),
+            ("Archive", "b.md"),
+        ]);
+
+        assert_eq!(
+            build_categories(&pairs),
+            vec![
+                CategoryEntry {
+                    category: "Archive".to_string(),
+                    docs: vec!["b.md".to_string()],
+                },
+                CategoryEntry {
+                    category: "Reference".to_string(),
+                    docs: vec!["a.md".to_string(), "b.md".to_string()],
+                },
+            ],
+            "entries sort by category, each entry's documents by id, duplicates collapse"
+        );
+    }
+
+    #[test]
+    fn build_site_collects_the_categories_the_front_matter_declares() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let docs = [
+            sourced(
+                "a.md",
+                "A",
+                DocMeta {
+                    categories: vec!["Reference".to_string()],
+                    ..DocMeta::default()
+                },
+                "# A\n",
+            ),
+            sourced(
+                "b.md",
+                "B",
+                DocMeta {
+                    categories: vec!["Reference".to_string(), "Archive".to_string()],
+                    ..DocMeta::default()
+                },
+                "# B\n",
+            ),
+            sourced("c.md", "C", DocMeta::default(), "# C\n"),
+        ];
+
+        let build = build_site("Site", dir.path(), &docs);
+
+        assert_eq!(
+            build.bundle.categories,
+            vec![
+                CategoryEntry {
+                    category: "Archive".to_string(),
+                    docs: vec!["b.md".to_string()],
+                },
+                CategoryEntry {
+                    category: "Reference".to_string(),
+                    docs: vec!["a.md".to_string(), "b.md".to_string()],
+                },
+            ],
+            "only the front matter declares categories"
+        );
+    }
+
+    #[test]
+    fn a_categorized_site_carries_the_categories_aggregation_in_the_json() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let docs = [
+            sourced(
+                "a.md",
+                "A",
+                DocMeta {
+                    categories: vec!["Reference".to_string()],
+                    ..DocMeta::default()
+                },
+                "# A\n",
+            ),
+            sourced(
+                "b.md",
+                "B",
+                DocMeta {
+                    categories: vec!["Reference".to_string(), "Archive".to_string()],
+                    ..DocMeta::default()
+                },
+                "# B\n",
+            ),
+        ];
+
+        let build = build_site("Site", dir.path(), &docs);
+        let value: serde_json::Value =
+            serde_json::from_str(&build.bundle.to_json()).expect("valid JSON");
+
+        assert_eq!(
+            value.as_object().map(|object| keys(object)),
+            Some(vec!["categories", "docs", "edges", "stats", "title", "v"]),
+            "the aggregation is one optional top-level key"
+        );
+        assert_eq!(
+            value["categories"][0].as_object().map(keys),
+            Some(vec!["category", "docs"])
+        );
+        assert_eq!(value["categories"][0]["category"], "Archive");
+        assert_eq!(value["categories"][0]["docs"], serde_json::json!(["b.md"]));
+        assert_eq!(value["categories"][1]["category"], "Reference");
+        assert_eq!(
+            value["categories"][1]["docs"],
+            serde_json::json!(["a.md", "b.md"])
+        );
+        assert!(
+            value["docs"][0]
+                .as_object()
+                .map(keys)
+                .unwrap()
+                .contains(&"categories"),
+            "the document carries its own declared categories"
+        );
+    }
+
+    #[test]
     fn a_tagged_site_carries_the_tags_aggregation_in_the_json() {
         let dir = tempfile::tempdir().expect("temp dir");
         let docs = [
@@ -1121,6 +1306,7 @@ mod tests {
                 date: Some("2026-01-02".to_string()),
                 author: Some("王五".to_string()),
                 tags: vec!["rust".to_string()],
+                categories: vec!["Reference".to_string()],
             },
             "# A\n",
         )];
@@ -1132,6 +1318,7 @@ mod tests {
         assert_eq!(doc.date.as_deref(), Some("2026-01-02"));
         assert_eq!(doc.author.as_deref(), Some("王五"));
         assert_eq!(doc.tags, ["rust"]);
+        assert_eq!(doc.categories, ["Reference"]);
 
         let value: serde_json::Value =
             serde_json::from_str(&build.bundle.to_json()).expect("valid JSON");
@@ -1140,6 +1327,7 @@ mod tests {
             Some(vec![
                 "author",
                 "blocks",
+                "categories",
                 "date",
                 "description",
                 "html",

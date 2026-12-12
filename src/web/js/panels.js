@@ -25,6 +25,7 @@ export function createPanels(deps) {
   var graphGlobalToggle = deps.graphGlobalToggle;
   var backlinksToggle = deps.backlinksToggle;
   var tagsToggle = deps.tagsToggle;
+  var categoriesToggle = deps.categoriesToggle;
   var session = deps.session;
   var globalGraph = deps.globalGraph;
   var inspector = deps.inspector;
@@ -144,7 +145,12 @@ export function createPanels(deps) {
    */
   function currentGraphView() {
     var view = document.body.getAttribute("data-graph-view");
-    if (view === "global" || view === "backlinks" || view === "tags") {
+    if (
+      view === "global" ||
+      view === "backlinks" ||
+      view === "tags" ||
+      view === "categories"
+    ) {
       return view;
     }
     return "local";
@@ -212,6 +218,19 @@ export function createPanels(deps) {
       tagsToggle.setAttribute("aria-label", tagsLabel);
       tagsToggle.setAttribute("title", tagsLabel);
     }
+
+    var categoriesLit = view === "categories" && visible;
+    var categoriesLabel = categoriesLit
+      ? t("panels.categories.hide")
+      : t("panels.categories.show");
+    if (categoriesToggle) {
+      categoriesToggle.setAttribute(
+        "aria-expanded",
+        categoriesLit ? "true" : "false",
+      );
+      categoriesToggle.setAttribute("aria-label", categoriesLabel);
+      categoriesToggle.setAttribute("title", categoriesLabel);
+    }
   }
 
   /**
@@ -231,6 +250,8 @@ export function createPanels(deps) {
       document.body.setAttribute("data-graph-view", "backlinks");
     } else if (view === "tags") {
       document.body.setAttribute("data-graph-view", "tags");
+    } else if (view === "categories") {
+      document.body.setAttribute("data-graph-view", "categories");
     } else {
       document.body.setAttribute("data-graph-view", "local");
     }
@@ -308,6 +329,15 @@ export function createPanels(deps) {
     );
   }
 
+  /** Whether a press landed on the categories switch. */
+  function insideCategoriesToggle(node) {
+    return Boolean(
+      categoriesToggle &&
+        typeof categoriesToggle.contains === "function" &&
+        categoriesToggle.contains(node),
+    );
+  }
+
   /**
    * Fold the window when a press lands outside it.
    *
@@ -323,7 +353,11 @@ export function createPanels(deps) {
     }
 
     var node = event && event.target;
-    if (insideInspector(node) || insideGraphToggle(node)) {
+    if (
+      insideInspector(node) ||
+      insideGraphToggle(node) ||
+      insideCategoriesToggle(node)
+    ) {
       return;
     }
 
@@ -425,6 +459,12 @@ export function createPanels(deps) {
     });
   }
 
+  if (categoriesToggle) {
+    categoriesToggle.addEventListener("click", function () {
+      selectGraph("categories");
+    });
+  }
+
   document.addEventListener("pointerdown", onDocumentPointerDown, true);
 
   /**
@@ -461,12 +501,27 @@ export function createPanels(deps) {
     setGraphView("tags");
   }
 
+  /**
+   * Bring the categories view up, with the document list beside it.
+   *
+   * The categories view's counterpart of `openTagsView`: a category a reader
+   * answers — a row in the panel itself — filters the document list, which
+   * only shows when the sidebar's document view is showing.
+   */
+  function openCategoriesView() {
+    if (currentSideView() !== "docs" || !sideVisible()) {
+      selectSide("docs");
+    }
+    setGraphView("categories");
+  }
+
   return {
     /** Close the drawer, whatever the reader opened it from. */
     closeDrawer: function () {
       setDrawer(false);
     },
     openTagsView: openTagsView,
+    openCategoriesView: openCategoriesView,
     restore: restore,
   };
 }

@@ -137,6 +137,15 @@
           <nav class="backlinks" id="backlinks" aria-label="Backlinks">
           </nav>
         </section>
+        <section class="panel"
+                 id="categories-panel"
+                 aria-labelledby="categories-heading">
+          <div class="panel-header">
+            <h2 class="panel-heading" id="categories-heading">Categories</h2>
+          </div>
+          <nav class="categories" id="categories" aria-label="Categories">
+          </nav>
+        </section>
         <section class="panel" id="tags-panel" aria-labelledby="tags-heading">
           <div class="panel-header">
             <h2 class="panel-heading" id="tags-heading">Tags</h2>
@@ -213,6 +222,18 @@
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <rect x="11" y="5" width="10" height="14" rx="2" />
             <path d="M2 12h6M5.5 9.5 8 12l-2.5 2.5" />
+          </svg>
+        </button>
+        <button class="icon-button"
+                id="categories-toggle"
+                type="button"
+                aria-label="Show categories"
+                aria-expanded="false"
+                aria-controls="categories-panel"
+                title="Show categories">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M3 5h7l3 4h8v10H3V5Z" />
+            <path d="M3 9h18" />
           </svg>
         </button>
         <button class="icon-button"

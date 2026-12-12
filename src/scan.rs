@@ -106,6 +106,8 @@ pub struct DocMeta {
     pub author: Option<String>,
     /// Front matter `tags`, normalized, in first-occurrence order.
     pub tags: Vec<String>,
+    /// Front matter `categories`, normalized like tags, in first-occurrence order.
+    pub categories: Vec<String>,
 }
 
 /// One Markdown document discovered on disk.
@@ -392,6 +394,11 @@ pub fn extract_metadata(text: &str, id: &str, path: &Path) -> ExtractedMeta {
             "'{id}': front matter tags cannot be turned into a tag list; ignoring it"
         )));
     }
+    if found.categories_rejected {
+        warnings.push(Diagnostic::warning(format!(
+            "'{id}': front matter categories cannot be turned into a category list; ignoring it"
+        )));
+    }
 
     ExtractedMeta {
         title,
@@ -400,6 +407,7 @@ pub fn extract_metadata(text: &str, id: &str, path: &Path) -> ExtractedMeta {
             date: found.date,
             author: found.author,
             tags: found.tags,
+            categories: found.categories,
         },
         warnings,
     }

@@ -185,6 +185,7 @@ pub fn seal_bundle(
         doc.text = String::new();
         doc.description = None;
         doc.tags = Vec::new();
+        doc.categories = Vec::new();
         doc.enc = Some(blob);
         sealed_ids.push(doc.id.clone());
     }
@@ -200,6 +201,15 @@ pub fn seal_bundle(
                 .retain(|doc| !sealed_ids.iter().any(|id| id == doc));
         }
         build.bundle.tags.retain(|entry| !entry.docs.is_empty());
+        for entry in &mut build.bundle.categories {
+            entry
+                .docs
+                .retain(|doc| !sealed_ids.iter().any(|id| id == doc));
+        }
+        build
+            .bundle
+            .categories
+            .retain(|entry| !entry.docs.is_empty());
     }
 
     prune_assets(build, favicon_placeholder);
@@ -546,6 +556,7 @@ mod tests {
                     author: Some("Alice".to_string()),
                     date: Some("2026-01-02".to_string()),
                     tags: vec!["private".to_string(), "shared".to_string()],
+                    categories: vec!["Archive".to_string()],
                 },
                 text: "---\nencrypt: true\n---\n\n# Locked\n\nsecret body\n".to_string(),
             },
